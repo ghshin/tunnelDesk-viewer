@@ -46,6 +46,7 @@ public:
   std::vector<Forward> releaseHeld();
   // 보안 화면처럼 키를 볼 수 없던 동안의 상태를 모두 잊는다. 원격에 눌린 키도 뗀다.
   std::vector<Forward> reset();
+  bool owns(uint32_t physicalKey) const { return consumed_.contains(physicalKey); }
 
 private:
   struct Held {

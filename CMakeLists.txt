@@ -8,7 +8,7 @@ add_compile_options(/utf-8 /W4 /WX /EHsc)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX)
 
 # 운영체제와 상관없는 규칙. 다른 운영체제에서도 함께 쓴다.
-add_library(core STATIC src/core/Address.cpp src/core/KeyRouter.cpp)
+add_library(core STATIC src/core/Address.cpp src/core/KeyRouter.cpp src/core/ViewerCore.cpp)
 target_include_directories(core PUBLIC src/core)
 
 if(NOT WIN32)

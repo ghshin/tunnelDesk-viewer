@@ -23,7 +23,7 @@ constexpr const char* kKeyCodeNames[] = {
   "IntlBackslash", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23",
   "F24", "NumpadEnter", "NumpadDivide", "Home", "ArrowUp", "PageUp", "ArrowLeft", "ArrowRight", "End",
   "ArrowDown", "PageDown", "Insert", "Delete", "ContextMenu", "NumpadEqual", "KanaMode", "IntlRo", "Convert",
-  "NonConvert", "IntlYen", "NumpadComma",
+  "NonConvert", "IntlYen", "NumpadComma", "Fn",
 };
 
 // macOS의 "다음 입력 소스 선택" 기본 단축키다. 원격에서 넣은 Caps Lock으로는 언어가 바뀌지 않는다.

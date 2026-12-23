@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/core/page-bridge.js', import.meta.url), 'utf8');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function openPage({ platform = 'macos', initialStatus } = {}) {
+function openPage({ platform = 'macos', initialStatus, webkit = false } = {}) {
   const sent = [];
   const keys = [];
   const listeners = {};
@@ -37,6 +37,10 @@ function openPage({ platform = 'macos', initialStatus } = {}) {
     fetch: async () => Response.json({ platform }),
     addEventListener: (name, handler) => { listeners[`window:${name}`] = handler; },
   };
+  if (webkit) {
+    delete window.chrome;
+    window.webkit = { messageHandlers: { viewer: { postMessage: (text) => sent.push(text) } } };
+  }
   window.top = window;
   const navigator = {};
   vm.runInNewContext(source, {
@@ -115,6 +119,13 @@ test('클립보드는 앱을 거치고, 탭과 줄바꿈이 있는 글자도 그
   assert.equal(page.sent.at(-1), 'read\t2');
   page.receive(`clipboard\t2\tok\t${text}`);
   assert.equal(await read, text);
+});
+
+test('macOS에서는 WebKit의 방식으로 같은 메시지를 주고받는다', () => {
+  const page = openPage({ webkit: true });
+  assert.deepEqual(page.sent, ['state\tlocal\t']);
+  page.window.__viewerReceive('key\tdown\tMetaLeft\t8\t0');
+  assert.equal(page.keys[0].code, 'MetaLeft');
 });
 
 test('앱이 거절하면 읽지 못한다', async () => {

@@ -1,6 +1,7 @@
 #include "Address.h"
 #include "KeyRouter.h"
 #include "WindowsKeys.h"
+#include "include/ViewerCore.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -193,6 +194,34 @@ int testReleaseChordRightAfterStateChange() {
   return 0;
 }
 
+// Swift가 쓰는 C 연결부가 규칙을 그대로 전하는지 확인한다.
+int testCoreInterface() {
+  ViewerRouter* router = viewerRouterCreate();
+  ViewerOutcome outcome;
+  const ViewerKeyInput command{55, viewerFindKeyCode("MetaLeft"), true, true, 0};
+  viewerRouterHandle(router, &command, true, true, &outcome);
+  CHECK(outcome.consume && !outcome.release && outcome.count == 1);
+  CHECK(std::string(viewerKeyCodeName(outcome.forwards[0].code)) == "MetaLeft" && outcome.forwards[0].modifiers == 8);
+  CHECK(viewerRouterOwns(router, 55) && !viewerRouterOwns(router, 56));
+  const ViewerKeyInput v{9, viewerFindKeyCode("KeyV"), true, true, 0};
+  viewerRouterHandle(router, &v, true, true, &outcome);
+  CHECK(outcome.paste);
+  viewerRouterReleaseHeld(router, &outcome);
+  CHECK(outcome.count == 2 && !outcome.forwards[0].down);
+  const ViewerKeyInput capsLock{90, viewerFindKeyCode("Lang1"), true, true, 0};
+  viewerRouterReset(router, &outcome);
+  viewerRouterHandle(router, &capsLock, true, false, &outcome);
+  CHECK(outcome.count == 2 && std::string(viewerKeyCodeName(outcome.forwards[0].code)) == "Lang1");
+  viewerRouterDestroy(router);
+
+  char url[VIEWER_MAX_ADDRESS], origin[VIEWER_MAX_ADDRESS];
+  CHECK(viewerParseAddress("10.0.0.2", url, origin) && std::string(origin) == "http://10.0.0.2:7445");
+  CHECK(!viewerParseAddress("\xED\x95\x9C.test", url, origin));
+  CHECK(!viewerParseAddress(("pc/" + std::string(VIEWER_MAX_ADDRESS, 'a')).c_str(), url, origin));
+  CHECK(viewerIsSameOrigin("http://10.0.0.2:7445/x", "http://10.0.0.2:7445"));
+  return 0;
+}
+
 int testAddress() {
   const auto url = [](const wchar_t* text) { auto a = parseAddress(text); return a ? a->url : std::wstring(L"-"); };
   const auto origin = [](const wchar_t* text) { auto a = parseAddress(text); return a ? a->origin : std::wstring(L"-"); };
@@ -223,7 +252,7 @@ int testAddress() {
 int main() {
   for (auto test : {testForwardsSystemShortcuts, testLeavesKeysAloneWhenNotArmed, testKeyBelongsToWhoeverSawThePress,
                     testReleaseChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
-                    testMissedKeyUp, testReleaseChordRightAfterStateChange, testAddress}) {
+                    testMissedKeyUp, testReleaseChordRightAfterStateChange, testCoreInterface, testAddress}) {
     if (test() != 0) return 1;
   }
   std::puts("test_core: ALL PASSED");
