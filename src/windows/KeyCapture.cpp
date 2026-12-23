@@ -1,4 +1,5 @@
 #include "KeyCapture.h"
+#include "WindowsKeys.h"
 #include <future>
 
 namespace viewer {
@@ -83,11 +84,11 @@ bool KeyCapture::handle(const KBDLLHOOKSTRUCT& data) {
     scanCode = mapped & 0xFF;
     extended = (mapped & 0xFF00) != 0;
   }
-  const KeyEvent event{static_cast<uint16_t>(data.vkCode), static_cast<uint16_t>(scanCode), extended,
+  const WindowsKeyEvent event{static_cast<uint16_t>(data.vkCode), static_cast<uint16_t>(scanCode), extended,
                        (data.flags & LLKHF_UP) == 0, data.time};
   const bool armed = remoteVisible_ && !menuOpen_ && !suspended_ && GetForegroundWindow() == window_;
   std::lock_guard lock(routerMutex_);
-  const Outcome outcome = router_.handle(event, armed, platform_);
+  const Outcome outcome = router_.handle(translateKey(event), armed, platform_);
   if (outcome.release) suspended_ = true; // 화면이 멈춰 최소화하지 못해도 키보드는 바로 돌려준다
   post(outcome.forwards, outcome.paste);
   if (outcome.release) PostMessageW(window_, kReleaseMessage, 0, 0);

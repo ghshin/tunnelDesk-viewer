@@ -7,18 +7,19 @@ namespace viewer {
 
 enum class HostPlatform { Windows, Mac };
 
-// 저수준 키보드 훅이 알려주는 값. Windows API에 기대지 않아야 규칙만 따로 테스트할 수 있다.
-struct KeyEvent {
-  uint16_t virtualKey;
-  uint16_t scanCode;
-  bool extended;
-  bool down;
-  uint32_t timeMs = 0;
-};
-
 // 호스트가 아는 W3C KeyboardEvent.code의 번호. 0은 "호스트가 모르는 키"다.
 using KeyCodeId = uint16_t;
 const char* keyCodeName(KeyCodeId id);
+KeyCodeId findKeyCode(const char* name);
+
+// 운영체제의 키 입력을 옮긴 값. 운영체제마다 다른 키 번호는 각 폴더에서 바꿔 넣는다.
+struct KeyInput {
+  uint32_t physicalKey; // 누름과 뗌을 짝짓는 번호. 같은 키면 언제나 같아야 한다
+  KeyCodeId code;
+  bool down;
+  bool sendsKeyUp;      // 전용 한/영 키처럼 누름만 알려주는 키는 false
+  uint32_t timeMs;
+};
 
 enum Modifier : uint8_t { kShift = 1, kControl = 2, kAlt = 4, kMeta = 8 };
 
@@ -40,7 +41,7 @@ struct Outcome {
 // 누른 쪽이 뗌도 받아야 한쪽에 키가 눌린 채 남지 않는다.
 class KeyRouter {
 public:
-  Outcome handle(const KeyEvent& event, bool armed, HostPlatform platform);
+  Outcome handle(const KeyInput& event, bool armed, HostPlatform platform);
   // 원격에 눌린 키를 모두 뗀다. 손에 눌려 있는 키의 나머지 입력은 계속 삼킨다.
   std::vector<Forward> releaseHeld();
   // 보안 화면처럼 키를 볼 수 없던 동안의 상태를 모두 잊는다. 원격에 눌린 키도 뗀다.

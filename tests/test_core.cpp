@@ -1,5 +1,6 @@
 #include "Address.h"
 #include "KeyRouter.h"
+#include "WindowsKeys.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -16,13 +17,20 @@ using namespace viewer;
 
 namespace {
 
-constexpr KeyEvent kAltDown{0xA4, 0x38, false, true}, kAltUp{0xA4, 0x38, false, false};
-constexpr KeyEvent kTabDown{0x09, 0x0F, false, true}, kTabUp{0x09, 0x0F, false, false};
-constexpr KeyEvent kWinDown{0x5B, 0x5B, true, true}, kWinUp{0x5B, 0x5B, true, false};
-constexpr KeyEvent kCtrlDown{0xA2, 0x1D, false, true}, kCtrlUp{0xA2, 0x1D, false, false};
-constexpr KeyEvent kShiftDown{0xA0, 0x2A, false, true};
-constexpr KeyEvent kEscDown{0x1B, 0x01, false, true}, kEscUp{0x1B, 0x01, false, false};
-constexpr KeyEvent kVDown{0x56, 0x2F, false, true};
+constexpr WindowsKeyEvent kAltDown{0xA4, 0x38, false, true}, kAltUp{0xA4, 0x38, false, false};
+constexpr WindowsKeyEvent kTabDown{0x09, 0x0F, false, true}, kTabUp{0x09, 0x0F, false, false};
+constexpr WindowsKeyEvent kWinDown{0x5B, 0x5B, true, true}, kWinUp{0x5B, 0x5B, true, false};
+constexpr WindowsKeyEvent kCtrlDown{0xA2, 0x1D, false, true}, kCtrlUp{0xA2, 0x1D, false, false};
+constexpr WindowsKeyEvent kShiftDown{0xA0, 0x2A, false, true};
+constexpr WindowsKeyEvent kEscDown{0x1B, 0x01, false, true}, kEscUp{0x1B, 0x01, false, false};
+constexpr WindowsKeyEvent kVDown{0x56, 0x2F, false, true};
+
+// 실제 앱처럼 Windows의 키 번호를 바꿔서 규칙에 넣는다.
+struct TestRouter : KeyRouter {
+  Outcome handle(const WindowsKeyEvent& event, bool armed, HostPlatform platform) {
+    return KeyRouter::handle(translateKey(event), armed, platform);
+  }
+};
 
 std::string describe(const Outcome& outcome) {
   std::string text = outcome.consume ? "consume" : "pass";
@@ -36,7 +44,7 @@ std::string describe(const Outcome& outcome) {
 }
 
 int testForwardsSystemShortcuts() {
-  KeyRouter router;
+  TestRouter router;
   CHECK(describe(router.handle(kAltDown, true, HostPlatform::Windows)) == "consume +AltLeft:4");
   CHECK(describe(router.handle(kTabDown, true, HostPlatform::Windows)) == "consume +Tab:4");
   CHECK(describe(router.handle(kTabDown, true, HostPlatform::Windows)) == "consume +Tab:4r");
@@ -48,7 +56,7 @@ int testForwardsSystemShortcuts() {
 }
 
 int testLeavesKeysAloneWhenNotArmed() {
-  KeyRouter router;
+  TestRouter router;
   CHECK(describe(router.handle(kWinDown, false, HostPlatform::Windows)) == "pass");
   CHECK(describe(router.handle(kWinUp, false, HostPlatform::Windows)) == "pass");
   return 0;
@@ -56,7 +64,7 @@ int testLeavesKeysAloneWhenNotArmed() {
 
 // Alt+Tab으로 viewer에 들어오면 Alt의 눌림은 내 PC가, 뗌은 viewer가 보게 된다.
 int testKeyBelongsToWhoeverSawThePress() {
-  KeyRouter router;
+  TestRouter router;
   CHECK(describe(router.handle(kAltDown, false, HostPlatform::Windows)) == "pass");
   CHECK(describe(router.handle(kAltDown, true, HostPlatform::Windows)) == "pass");
   CHECK(describe(router.handle(kAltUp, true, HostPlatform::Windows)) == "pass");
@@ -66,7 +74,7 @@ int testKeyBelongsToWhoeverSawThePress() {
 }
 
 int testReleaseChord() {
-  KeyRouter router;
+  TestRouter router;
   router.handle(kCtrlDown, true, HostPlatform::Windows);
   router.handle(kAltDown, true, HostPlatform::Windows);
   router.handle(kShiftDown, true, HostPlatform::Windows);
@@ -79,7 +87,7 @@ int testReleaseChord() {
   CHECK(describe(router.handle(kCtrlUp, false, HostPlatform::Windows)) == "consume");
   CHECK(describe(router.handle(kAltUp, false, HostPlatform::Windows)) == "consume");
   // Shift 없이 누르면 평범한 단축키다.
-  KeyRouter other;
+  TestRouter other;
   other.handle(kCtrlDown, true, HostPlatform::Windows);
   other.handle(kAltDown, true, HostPlatform::Windows);
   CHECK(!other.handle(kEscDown, true, HostPlatform::Windows).release);
@@ -87,42 +95,42 @@ int testReleaseChord() {
 }
 
 int testHangulKey() {
-  constexpr KeyEvent hangulDown{0x15, 0x38, true, true}, hangulUp{0x15, 0x38, true, false};
-  KeyRouter windows;
+  constexpr WindowsKeyEvent hangulDown{0x15, 0x38, true, true}, hangulUp{0x15, 0x38, true, false};
+  TestRouter windows;
   CHECK(describe(windows.handle(hangulDown, true, HostPlatform::Windows)) == "consume +Lang1:0 -Lang1:0");
   CHECK(describe(windows.handle(hangulUp, true, HostPlatform::Windows)) == "consume");
-  KeyRouter mac;
+  TestRouter mac;
   CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) ==
         "consume +ControlLeft:2 +AltLeft:6 +Space:6 -Space:6 -AltLeft:2 -ControlLeft:0");
   // 길게 눌러도 언어가 한 번만 바뀌어야 한다.
   CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume");
   // 다른 수정자를 누르고 있으면 조합이 달라지고 그 키까지 떼게 되므로 보내지 않는다.
-  KeyRouter withModifier;
+  TestRouter withModifier;
   withModifier.handle(kCtrlDown, true, HostPlatform::Mac);
   CHECK(describe(withModifier.handle(hangulDown, true, HostPlatform::Mac)) == "consume");
   // 뗌을 보내지 않는 전용 한/영 키는 누를 때마다 동작해야 한다.
-  constexpr KeyEvent dedicatedDown{0x15, 0xF2, false, true};
-  KeyRouter dedicated;
+  constexpr WindowsKeyEvent dedicatedDown{0x15, 0xF2, false, true};
+  TestRouter dedicated;
   CHECK(dedicated.handle(dedicatedDown, true, HostPlatform::Windows).forwards.size() == 2);
   CHECK(dedicated.handle(dedicatedDown, true, HostPlatform::Windows).forwards.size() == 2);
   return 0;
 }
 
 int testPasteChord() {
-  KeyRouter router;
+  TestRouter router;
   router.handle(kCtrlDown, true, HostPlatform::Windows);
   CHECK(router.handle(kVDown, true, HostPlatform::Windows).paste);
-  KeyRouter mac;
+  TestRouter mac;
   mac.handle(kWinDown, true, HostPlatform::Mac);
   CHECK(mac.handle(kVDown, true, HostPlatform::Mac).paste);
-  KeyRouter plain;
+  TestRouter plain;
   CHECK(!plain.handle(kVDown, true, HostPlatform::Windows).paste);
   return 0;
 }
 
 int testKeysWithSpecialCodes() {
-  const auto code = [](KeyEvent event) {
-    KeyRouter router;
+  const auto code = [](WindowsKeyEvent event) {
+    TestRouter router;
     const auto outcome = router.handle(event, true, HostPlatform::Windows);
     if (!outcome.consume) return std::string("pass");
     return outcome.forwards.empty() ? std::string("dropped") : std::string(keyCodeName(outcome.forwards[0].code));
@@ -145,7 +153,7 @@ int testKeysWithSpecialCodes() {
 }
 
 int testForgetAndReset() {
-  KeyRouter router;
+  TestRouter router;
   router.handle(kWinDown, true, HostPlatform::Windows);
   CHECK(router.releaseHeld().size() == 1); // 원격에 눌린 키의 뗌을 돌려준다
   CHECK(router.releaseHeld().empty());
@@ -160,13 +168,13 @@ int testForgetAndReset() {
 
 // UAC나 Ctrl+Alt+Del 화면에서 뗀 키는 뗌이 오지 않는다.
 int testMissedKeyUp() {
-  KeyEvent ctrl = kCtrlDown;
-  KeyRouter remote;
+  WindowsKeyEvent ctrl = kCtrlDown;
+  TestRouter remote;
   remote.handle(ctrl, true, HostPlatform::Windows);
   ctrl.timeMs = 5000;
   CHECK(describe(remote.handle(ctrl, true, HostPlatform::Windows)) == "consume -ControlLeft:0 +ControlLeft:2");
 
-  KeyRouter local;
+  TestRouter local;
   ctrl.timeMs = 0;
   local.handle(ctrl, true, HostPlatform::Windows);
   local.releaseHeld();
@@ -176,7 +184,7 @@ int testMissedKeyUp() {
 }
 
 int testReleaseChordRightAfterStateChange() {
-  KeyRouter router;
+  TestRouter router;
   router.handle(kCtrlDown, true, HostPlatform::Windows);
   router.releaseHeld();
   router.handle(kAltDown, true, HostPlatform::Windows);
