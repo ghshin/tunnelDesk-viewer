@@ -6,7 +6,7 @@ namespace viewer {
 enum class Text {
   MenuConnect, MenuChangeAddress, MenuReload, MenuSignOut, MenuExit, MenuSend, MenuSendCtrlAltDel, MenuHelp, MenuKeys, MenuAbout,
   AddressTitle, AddressLabel, AddressHint, Ok, Cancel, AddressInvalid, LoadFailed, SignOutConfirm,
-  KeysBody, HookFailed, WebViewFailed,
+  KeysBody, HookFailed, WebViewFailed, SignOutFailed,
 };
 
 // 순서는 Text와 같다. 앞이 한국어, 뒤가 영어다.
@@ -40,8 +40,10 @@ inline const wchar_t* text(Text id) {
      L"Could not capture the keyboard. Shortcuts such as Alt+Tab will act on this PC."},
     {L"WebView2를 시작하지 못했습니다. Microsoft Edge WebView2 런타임이 설치돼 있는지 확인하세요.",
      L"Could not start WebView2. Check that the Microsoft Edge WebView2 Runtime is installed."},
+    {L"저장된 로그인을 지우지 못했습니다. 앱을 끄고 %LOCALAPPDATA%\\TunnelDeskViewer 폴더를 지우세요.",
+     L"Could not remove the saved sign-in. Close the app and delete %LOCALAPPDATA%\\TunnelDeskViewer."},
   };
-  static_assert(std::size(kTexts) == static_cast<size_t>(Text::WebViewFailed) + 1);
+  static_assert(std::size(kTexts) == static_cast<size_t>(Text::SignOutFailed) + 1);
   static const bool isKorean = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN;
   return kTexts[static_cast<size_t>(id)][isKorean ? 0 : 1];
 }

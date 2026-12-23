@@ -1,7 +1,6 @@
 #pragma once
 #include <cstdint>
 #include <map>
-#include <set>
 #include <vector>
 
 namespace viewer {
@@ -14,6 +13,7 @@ struct KeyEvent {
   uint16_t scanCode;
   bool extended;
   bool down;
+  uint32_t timeMs = 0;
 };
 
 // 호스트가 아는 W3C KeyboardEvent.code의 번호. 0은 "호스트가 모르는 키"다.
@@ -41,16 +41,21 @@ struct Outcome {
 class KeyRouter {
 public:
   Outcome handle(const KeyEvent& event, bool armed, HostPlatform platform);
-  // 원격은 이미 모든 키를 뗐다. 손에 눌려 있는 키의 나머지 입력은 계속 삼킨다.
-  void releaseHeld();
-  // 잠금 화면처럼 키를 볼 수 없던 동안의 상태를 모두 잊는다.
-  void reset();
+  // 원격에 눌린 키를 모두 뗀다. 손에 눌려 있는 키의 나머지 입력은 계속 삼킨다.
+  std::vector<Forward> releaseHeld();
+  // 보안 화면처럼 키를 볼 수 없던 동안의 상태를 모두 잊는다. 원격에 눌린 키도 뗀다.
+  std::vector<Forward> reset();
 
 private:
-  uint8_t modifiers() const;
+  struct Held {
+    KeyCodeId sent;     // 원격에 눌려 있는 키. 보내지 않았거나 이미 뗐으면 0
+    KeyCodeId physical; // 손에 눌려 있는 키
+    uint32_t timeMs;
+  };
+  uint8_t modifiers(KeyCodeId Held::*code) const;
 
-  std::map<uint32_t, KeyCodeId> consumed_;
-  std::set<uint32_t> passed_;
+  std::map<uint32_t, Held> consumed_;
+  std::map<uint32_t, uint32_t> passed_; // 키와 마지막 시각
 };
 
 } // namespace viewer

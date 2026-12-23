@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/page-bridge.js', import.meta.url), 'utf8');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function openPage({ platform = 'macos' } = {}) {
+function openPage({ platform = 'macos', initialStatus } = {}) {
   const sent = [];
   const keys = [];
   const listeners = {};
@@ -35,6 +35,7 @@ function openPage({ platform = 'macos' } = {}) {
       addEventListener: (name, handler) => { listeners[name] = handler; },
     } },
     fetch: async () => Response.json({ platform }),
+    addEventListener: (name, handler) => { listeners[`window:${name}`] = handler; },
   };
   window.top = window;
   const navigator = {};
@@ -44,13 +45,17 @@ function openPage({ platform = 'macos' } = {}) {
     KeyboardEvent: class { constructor(type, init) { Object.assign(this, { type }, init); } },
     MutationObserver: class { constructor(callback) { mutate = callback; } observe() {} },
   });
+  if (initialStatus) window.__trInitialStatus = initialStatus;
   listeners.DOMContentLoaded();
-  return { sent, keys, elements, window, navigator, document, mutate: () => mutate(), receive: (data) => listeners.message({ data }) };
+  return { sent, keys, elements, window, navigator, document, mutate: () => mutate(), receive: (data) => listeners.message({ data }), fire: (name, event) => listeners[`window:${name}`](event) };
 }
 
-test('접속 코드 입력칸이 보이는 동안에는 키를 가로채지 않는다', () => {
+test('연결 안내나 접속 코드 입력칸이 보이는 동안에는 키를 가로채지 않는다', () => {
   const page = openPage();
   assert.deepEqual(page.sent, ['state\tlocal\t']);
+  page.elements.authForm.hidden = true;
+  page.mutate();
+  assert.equal(page.sent.length, 1);
   page.elements.connection.hidden = true;
   page.mutate();
   page.mutate();
@@ -63,6 +68,29 @@ test('화면이 요청하는 상태에서 호스트의 종류를 알아낸다', 
   assert.equal((await response.json()).platform, 'macos');
   await settle();
   assert.equal(page.sent.at(-1), 'state\tlocal\tmac');
+});
+
+test('로그인된 상태로 열려 상태가 HTML에 들어 있어도 호스트의 종류를 알아낸다', () => {
+  const page = openPage({ initialStatus: { platform: 'macos' } });
+  assert.equal(page.sent.at(-1), 'state\tlocal\tmac');
+  assert.equal(page.window.__trInitialStatus.platform, 'macos');
+  page.window.__trInitialStatus = null;
+  assert.equal(page.window.__trInitialStatus, null);
+});
+
+test('앱이 물으면 바뀐 것이 없어도 상태를 다시 알린다', () => {
+  const page = openPage();
+  page.receive('state?');
+  assert.deepEqual(page.sent, ['state\tlocal\t', 'state\tlocal\t']);
+});
+
+test('키를 누른 채 클릭하면 마우스 이벤트에도 수정자가 있다', () => {
+  const page = openPage();
+  const click = () => { const event = { shiftKey: false, metaKey: false }; page.fire('mousedown', event); return event; };
+  page.receive('key\tdown\tMetaLeft\t8\t0');
+  assert.deepEqual([click().metaKey, click().shiftKey], [true, false]);
+  page.fire('blur');
+  assert.equal(click().metaKey, false);
 });
 
 test('받은 키를 원격 화면에 전달한다', () => {

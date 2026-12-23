@@ -18,6 +18,20 @@ bool isHostCharacter(wchar_t c) {
   return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'.' || c == L'-';
 }
 
+// 브라우저는 10.1이나 10.0.0.02 같은 표기를 다른 주소로 바꾼다. 그러면 비교가 어긋나므로 정식 표기만 받는다.
+bool isValidHost(const std::wstring& host) {
+  if (host.empty() || !std::all_of(host.begin(), host.end(), isHostCharacter)) return false;
+  if (host.find_first_not_of(L"0123456789.") != host.npos) return true;
+  int parts = 0;
+  for (size_t start = 0; start <= host.size(); ++parts) {
+    const auto end = std::min(host.find(L'.', start), host.size());
+    const std::wstring part = host.substr(start, end - start);
+    if (part.empty() || part.size() > 3 || (part.size() > 1 && part[0] == L'0') || std::stoi(part) > 255) return false;
+    start = end + 1;
+  }
+  return parts == 4;
+}
+
 std::optional<int> parsePort(std::wstring_view text) {
   if (text.empty() || text.size() > 5) return std::nullopt;
   int port = 0;
@@ -50,7 +64,7 @@ std::optional<Address> parseAddress(std::wstring_view text) {
 
   const auto colon = authority.find(L':');
   const std::wstring host = lower(authority.substr(0, colon));
-  if (host.empty() || !std::all_of(host.begin(), host.end(), isHostCharacter)) return std::nullopt;
+  if (!isValidHost(host)) return std::nullopt;
   if (scheme.empty()) scheme = host.ends_with(L".ts.net") ? L"https" : L"http";
 
   int port = scheme == L"https" ? kTailscalePort : kDirectPort;

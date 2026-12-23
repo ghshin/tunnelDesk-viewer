@@ -4,6 +4,7 @@
 namespace viewer {
 namespace {
 KeyCapture* activeCapture = nullptr; // 훅 함수에는 사용자 데이터를 넘길 수 없다
+constexpr UINT kReinstallMessage = WM_APP;
 } // namespace
 
 WPARAM KeyCapture::packForward(const Forward& forward, bool paste) {
@@ -22,7 +23,7 @@ bool KeyCapture::start(HWND window) {
   activeCapture = this;
   std::promise<bool> started;
   auto result = started.get_future();
-  thread_ = std::thread([this, &started] {
+  thread_ = std::thread([this, started = std::move(started)]() mutable {
     MSG message;
     PeekMessageW(&message, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // 메시지 큐를 만든다
     threadId_ = GetCurrentThreadId();
@@ -30,7 +31,12 @@ bool KeyCapture::start(HWND window) {
     HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, hookProcedure, GetModuleHandleW(nullptr), 0);
     started.set_value(hook != nullptr);
     if (!hook) return;
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {}
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+      // 응답이 늦으면 Windows가 알리지 않고 훅을 뺄 수 있어, 창이 앞에 올 때마다 다시 건다.
+      if (message.message != kReinstallMessage) continue;
+      UnhookWindowsHookEx(hook);
+      hook = SetWindowsHookExW(WH_KEYBOARD_LL, hookProcedure, GetModuleHandleW(nullptr), 0);
+    }
     UnhookWindowsHookEx(hook);
   });
   return result.get();
@@ -44,14 +50,24 @@ KeyCapture::~KeyCapture() {
   activeCapture = nullptr;
 }
 
+// 이미 보낸 누름과 같은 메시지 큐를 써야 뗌이 누름보다 먼저 도착하지 않는다.
+void KeyCapture::post(const std::vector<Forward>& forwards, bool paste) {
+  for (const auto& forward : forwards) PostMessageW(window_, kForwardMessage, packForward(forward, paste), 0);
+}
+
 void KeyCapture::releaseHeld() {
   std::lock_guard lock(routerMutex_);
-  router_.releaseHeld();
+  post(router_.releaseHeld());
 }
 
 void KeyCapture::reset() {
   std::lock_guard lock(routerMutex_);
-  router_.reset();
+  post(router_.reset());
+}
+
+void KeyCapture::resume() {
+  suspended_ = false;
+  if (threadId_) PostThreadMessageW(threadId_, kReinstallMessage, 0, 0);
 }
 
 LRESULT CALLBACK KeyCapture::hookProcedure(int code, WPARAM message, LPARAM data) {
@@ -60,17 +76,20 @@ LRESULT CALLBACK KeyCapture::hookProcedure(int code, WPARAM message, LPARAM data
 }
 
 bool KeyCapture::handle(const KBDLLHOOKSTRUCT& data) {
-  const KeyEvent event{static_cast<uint16_t>(data.vkCode), static_cast<uint16_t>(data.scanCode),
-                       (data.flags & LLKHF_EXTENDED) != 0, (data.flags & LLKHF_UP) == 0};
-  const bool armed = remoteVisible_ && !menuOpen_ && GetForegroundWindow() == window_;
-  Outcome outcome;
-  {
-    std::lock_guard lock(routerMutex_);
-    outcome = router_.handle(event, armed, platform_);
+  UINT scanCode = data.scanCode;
+  bool extended = (data.flags & LLKHF_EXTENDED) != 0;
+  if (scanCode == 0) { // 다른 프로그램이 스캔 코드 없이 넣은 키
+    const UINT mapped = MapVirtualKeyW(data.vkCode, MAPVK_VK_TO_VSC_EX);
+    scanCode = mapped & 0xFF;
+    extended = (mapped & 0xFF00) != 0;
   }
-  for (const auto& forward : outcome.forwards) {
-    PostMessageW(window_, kForwardMessage, packForward(forward, outcome.paste), 0);
-  }
+  const KeyEvent event{static_cast<uint16_t>(data.vkCode), static_cast<uint16_t>(scanCode), extended,
+                       (data.flags & LLKHF_UP) == 0, data.time};
+  const bool armed = remoteVisible_ && !menuOpen_ && !suspended_ && GetForegroundWindow() == window_;
+  std::lock_guard lock(routerMutex_);
+  const Outcome outcome = router_.handle(event, armed, platform_);
+  if (outcome.release) suspended_ = true; // 화면이 멈춰 최소화하지 못해도 키보드는 바로 돌려준다
+  post(outcome.forwards, outcome.paste);
   if (outcome.release) PostMessageW(window_, kReleaseMessage, 0, 0);
   return outcome.consume;
 }

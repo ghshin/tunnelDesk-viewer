@@ -24,6 +24,14 @@ constexpr int kDefaultWidth = 1280, kDefaultHeight = 800;
 // 붙여넣기 키를 누른 뒤 화면이 클립보드를 요청할 때까지 허용하는 시간이다.
 constexpr ULONGLONG kPasteWindowMs = 1000;
 
+// WebView2 콜백 안에서 대화 상자를 띄우면 메시지 처리가 겹치므로 뒤로 미룬다.
+constexpr UINT kLoadFailedMessage = WM_APP + 3;
+constexpr UINT kRecreateMessage = WM_APP + 4;
+constexpr UINT kWebViewFailedMessage = WM_APP + 5;
+constexpr UINT kSignOutFailedMessage = WM_APP + 6;
+
+ViewerWindow* activeWindow = nullptr; // WinEvent 콜백에는 사용자 데이터를 넘길 수 없다
+
 enum Command { kChangeAddress = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kShowKeys, kAbout };
 
 std::wstring takeString(LPWSTR value) {
@@ -138,6 +146,9 @@ bool ViewerWindow::create(HINSTANCE instance, int show, const std::wstring& init
                             instance, this);
   if (!window_) return false;
   WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION);
+  activeWindow = this;
+  desktopHook_ = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr, desktopSwitched, 0, 0,
+                                 WINEVENT_OUTOFCONTEXT);
   if (auto parsed = parseAddress(initialAddress.empty() ? loadAddress() : initialAddress)) address_ = *parsed;
   ShowWindow(window_, show);
   if (!capture_.start(window_)) MessageBoxW(window_, text(Text::HookFailed), kTitle, MB_ICONWARNING);
@@ -151,18 +162,18 @@ void ViewerWindow::createWebView() {
     Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
       [this](HRESULT created, ICoreWebView2Environment* environment) -> HRESULT {
         if (FAILED(created)) {
-          MessageBoxW(window_, text(Text::WebViewFailed), kTitle, MB_ICONERROR);
+          PostMessageW(window_, kWebViewFailedMessage, 0, 0);
           return created;
         }
         return environment->CreateCoreWebView2Controller(
           window_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
             [this](HRESULT attached, ICoreWebView2Controller* controller) -> HRESULT {
               if (SUCCEEDED(attached)) attached = attachWebView(controller);
-              if (FAILED(attached)) MessageBoxW(window_, text(Text::WebViewFailed), kTitle, MB_ICONERROR);
+              if (FAILED(attached)) PostMessageW(window_, kWebViewFailedMessage, 0, 0);
               return attached;
             }).Get());
       }).Get());
-  if (FAILED(result)) MessageBoxW(window_, text(Text::WebViewFailed), kTitle, MB_ICONERROR);
+  if (FAILED(result)) PostMessageW(window_, kWebViewFailedMessage, 0, 0);
 }
 
 HRESULT ViewerWindow::attachWebView(ICoreWebView2Controller* controller) {
@@ -175,8 +186,7 @@ HRESULT ViewerWindow::attachWebView(ICoreWebView2Controller* controller) {
     kPageBridgeScript, Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
       [this](HRESULT result, LPCWSTR) -> HRESULT {
         if (FAILED(result)) return result;
-        if (address_.url.empty()) askAddress();
-        else connect(address_);
+        PostMessageW(window_, WM_COMMAND, kReload, 0);
         return S_OK;
       }).Get());
 }
@@ -206,8 +216,10 @@ void ViewerWindow::configureWebView() {
       if (isSameOrigin(url, address_.origin)) {
         setRemoteVisible(false);
       } else {
+        BOOL byUser = FALSE;
+        args->get_IsUserInitiated(&byUser);
         args->put_Cancel(TRUE);
-        openExternally(url);
+        if (byUser) openExternally(url);
       }
       return S_OK;
     }).Get(), nullptr);
@@ -215,9 +227,12 @@ void ViewerWindow::configureWebView() {
   webView_->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
     [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
       LPWSTR uri = nullptr;
+      BOOL byUser = FALSE;
       args->get_Uri(&uri);
+      args->get_IsUserInitiated(&byUser);
       args->put_Handled(TRUE);
-      openExternally(takeString(uri));
+      const auto url = takeString(uri);
+      if (byUser) openExternally(url);
       return S_OK;
     }).Get(), nullptr);
 
@@ -227,18 +242,19 @@ void ViewerWindow::configureWebView() {
       COREWEBVIEW2_WEB_ERROR_STATUS status{};
       args->get_IsSuccess(&succeeded);
       args->get_WebErrorStatus(&status);
-      if (!succeeded && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && !isAskingRetry_) {
-        isAskingRetry_ = true;
-        const int answer = MessageBoxW(window_, text(Text::LoadFailed), kTitle, MB_ICONWARNING | MB_RETRYCANCEL);
-        isAskingRetry_ = false;
-        if (answer == IDRETRY) connect(address_);
+      if (succeeded || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+        postToPage(L"state?"); // 다운로드처럼 화면이 그대로인 이동 뒤에도 키 전달을 이어 간다
+      } else {
+        PostMessageW(window_, kLoadFailedMessage, 0, 0);
       }
       return S_OK;
     }).Get(), nullptr);
 
   webView_->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
-    [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
-      setRemoteVisible(false); // 화면이 멈췄는데 키만 계속 삼키지 않게 한다
+    [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+      COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+      args->get_ProcessFailedKind(&kind);
+      handleProcessFailure(kind);
       return S_OK;
     }).Get(), nullptr);
 
@@ -252,7 +268,42 @@ void ViewerWindow::configureWebView() {
     }).Get(), nullptr);
 }
 
+void ViewerWindow::handleProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND kind) {
+  switch (kind) {
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
+    setRemoteVisible(false);
+    PostMessageW(window_, kRecreateMessage, 0, 0);
+    break;
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
+    setRemoteVisible(false);
+    PostMessageW(window_, kLoadFailedMessage, 0, 0);
+    break;
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
+    setRemoteVisible(false);
+    postToPage(L"state?"); // 화면이 다시 응답하면 답이 와서 키 전달이 이어진다
+    break;
+  default: break; // GPU 같은 나머지 프로세스는 WebView2가 스스로 복구한다
+  }
+}
+
+void ViewerWindow::showLoadFailure() {
+  if (isAskingRetry_) return;
+  isAskingRetry_ = true;
+  const int answer = MessageBoxW(window_, text(Text::LoadFailed), kTitle, MB_ICONWARNING | MB_RETRYCANCEL);
+  isAskingRetry_ = false;
+  if (answer == IDRETRY) connect(address_);
+}
+
+void ViewerWindow::postToPage(const std::wstring& message) {
+  if (webView_ && FAILED(webView_->PostWebMessageAsString(message.c_str()))) setRemoteVisible(false);
+}
+
+void CALLBACK ViewerWindow::desktopSwitched(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+  if (activeWindow) activeWindow->capture_.reset(); // UAC나 Ctrl+Alt+Del 화면에서는 뗌을 볼 수 없다
+}
+
 void ViewerWindow::connect(const Address& address) {
+  if (address.origin.empty()) return askAddress();
   address_ = address;
   saveAddress(address_.origin);
   setRemoteVisible(false);
@@ -269,10 +320,21 @@ void ViewerWindow::askAddress() {
 
 void ViewerWindow::signOut() {
   if (!webView_ || MessageBoxW(window_, text(Text::SignOutConfirm), kTitle, MB_ICONQUESTION | MB_OKCANCEL) != IDOK) return;
-  ComPtr<ICoreWebView2_2> webView2;
-  ComPtr<ICoreWebView2CookieManager> cookies;
-  if (SUCCEEDED(webView_.As(&webView2)) && SUCCEEDED(webView2->get_CookieManager(&cookies))) cookies->DeleteAllCookies();
-  connect(address_);
+  // 로그인 쿠키에는 접속 코드가 들어 있고 방문 기록에도 코드가 든 주소가 남을 수 있어 모두 지운다.
+  ComPtr<ICoreWebView2_13> webView13;
+  ComPtr<ICoreWebView2Profile> profile;
+  ComPtr<ICoreWebView2Profile2> profile2;
+  HRESULT result = webView_.As(&webView13);
+  if (SUCCEEDED(result)) result = webView13->get_Profile(&profile);
+  if (SUCCEEDED(result)) result = profile.As(&profile2);
+  if (SUCCEEDED(result)) {
+    result = profile2->ClearBrowsingDataAll(Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
+      [this](HRESULT cleared) -> HRESULT {
+        PostMessageW(window_, SUCCEEDED(cleared) ? WM_COMMAND : kSignOutFailedMessage, kReload, 0);
+        return S_OK;
+      }).Get());
+  }
+  if (FAILED(result)) PostMessageW(window_, kSignOutFailedMessage, 0, 0);
 }
 
 void ViewerWindow::resizeWebView() {
@@ -289,19 +351,19 @@ void ViewerWindow::setRemoteVisible(bool visible) {
 }
 
 void ViewerWindow::sendKey(const Forward& forward) {
-  if (!webView_ || !remoteVisible_) return;
+  if (forward.down && !remoteVisible_) return; // 뗌은 늘 보내야 원격에 키가 눌린 채 남지 않는다
   const std::string name = keyCodeName(forward.code);
   const std::wstring message = std::wstring(L"key\t") + (forward.down ? L"down" : L"up") + L"\t" +
     std::wstring(name.begin(), name.end()) + L"\t" + std::to_wstring(forward.modifiers) + (forward.repeat ? L"\t1" : L"\t0");
-  webView_->PostWebMessageAsString(message.c_str());
+  postToPage(message);
 }
 
 void ViewerWindow::sendCtrlAltDel() {
-  if (!webView_ || !remoteVisible_) return;
+  if (!remoteVisible_) return;
   // Windows 호스트에서는 접속 화면이 이 조합을 보안 화면 요청으로 바꿔 보낸다.
   for (const wchar_t* message : {L"key\tdown\tControlLeft\t2\t0", L"key\tdown\tAltLeft\t6\t0", L"key\tdown\tDelete\t6\t0",
                                  L"key\tup\tDelete\t6\t0", L"key\tup\tAltLeft\t2\t0", L"key\tup\tControlLeft\t0\t0"}) {
-    webView_->PostWebMessageAsString(message);
+    postToPage(message);
   }
 }
 
@@ -318,18 +380,19 @@ void ViewerWindow::handlePageMessage(const std::wstring& message) {
   } else if (parts[0] == L"read" && parts.size() == 2) {
     const bool allowed = isInFront && GetTickCount64() <= pasteAllowedUntil_;
     const auto clipboard = allowed ? readClipboardText(window_) : std::nullopt;
-    replyClipboard(parts[1], clipboard.has_value(), clipboard.value_or(L""));
+    // 이미지나 파일만 있으면 빈 글자로 답한다. 거절하면 화면이 쓸 수 없는 붙여넣기 안내를 띄운다.
+    replyClipboard(parts[1], allowed, clipboard.value_or(L""));
   }
 }
 
 void ViewerWindow::replyClipboard(const std::wstring& id, bool ok, const std::wstring& content) {
-  webView_->PostWebMessageAsString((L"clipboard\t" + id + (ok ? L"\tok\t" : L"\tdenied\t") + content).c_str());
+  postToPage(L"clipboard\t" + id + (ok ? L"\tok\t" : L"\tdenied\t") + content);
 }
 
 void ViewerWindow::handleCommand(int command) {
   switch (command) {
   case kChangeAddress: askAddress(); break;
-  case kReload: if (address_.url.empty()) askAddress(); else connect(address_); break;
+  case kReload: connect(address_); break;
   case kSignOut: signOut(); break;
   case kExit: DestroyWindow(window_); break;
   case kSendCtrlAltDel: sendCtrlAltDel(); break;
@@ -350,6 +413,20 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   case KeyCapture::kReleaseMessage:
     ShowWindow(window_, SW_MINIMIZE);
     return 0;
+  case kLoadFailedMessage:
+    showLoadFailure();
+    return 0;
+  case kRecreateMessage:
+    webView_.Reset();
+    controller_.Reset();
+    createWebView();
+    return 0;
+  case kWebViewFailedMessage:
+    MessageBoxW(window_, text(Text::WebViewFailed), kTitle, MB_ICONERROR);
+    return 0;
+  case kSignOutFailedMessage:
+    MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+    return 0;
   case WM_COMMAND:
     handleCommand(LOWORD(w));
     return 0;
@@ -358,7 +435,8 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
     capture_.setMenuOpen(message == WM_ENTERMENULOOP);
     return 0;
   case WM_ACTIVATE:
-    if (LOWORD(w) == WA_INACTIVE) capture_.releaseHeld(); // 화면도 포커스를 잃으면서 원격의 키를 모두 뗀다
+    if (LOWORD(w) == WA_INACTIVE) capture_.releaseHeld();
+    else capture_.resume();
     return DefWindowProcW(window_, message, w, l);
   case WM_SETFOCUS:
     if (controller_) controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -381,6 +459,8 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   }
   case WM_DESTROY:
     WTSUnRegisterSessionNotification(window_);
+    if (desktopHook_) UnhookWinEvent(desktopHook_);
+    activeWindow = nullptr;
     setRemoteVisible(false);
     if (controller_) controller_->Close();
     PostQuitMessage(0);

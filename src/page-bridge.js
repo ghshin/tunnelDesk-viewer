@@ -1,5 +1,5 @@
 // 호스트의 접속 화면에 넣는 스크립트. 앱과 탭으로 나눈 문자열을 주고받는다.
-// 앱 -> 화면: key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
+// 앱 -> 화면: state? / key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
 // 화면 -> 앱: state, remote|local, platform / write, id, text / read, id
 (() => {
   const app = window.chrome?.webview;
@@ -7,6 +7,7 @@
 
   let platform = '';
   let lastState = '';
+  let heldModifiers = 0;
   let nextRequest = 1;
   const pending = new Map();
 
@@ -15,16 +16,23 @@
     return Boolean(element) && !element.hidden;
   };
 
-  // 접속 코드 입력칸이 보이면 글자를 내 PC에서 입력해야 하므로 키를 가로채지 않는다.
+  // 연결 안내나 접속 코드 입력칸이 보이면 받을 원격 화면이 없으므로 키를 가로채지 않는다.
   function reportState() {
-    const isRemote = isShown('viewer') && !(isShown('connection') && isShown('authForm'));
+    const isRemote = isShown('viewer') && !isShown('connection');
     const state = `state\t${isRemote ? 'remote' : 'local'}\t${platform}`;
     if (state === lastState) return;
     lastState = state;
     app.postMessage(state);
   }
 
+  function setPlatform(status) {
+    if (!status?.platform) return;
+    platform = status.platform === 'macos' ? 'mac' : 'windows';
+    reportState();
+  }
+
   function dispatchKey(type, code, modifiers, repeat) {
+    heldModifiers = modifiers;
     const stage = document.getElementById('stage');
     if (stage && !stage.contains(document.activeElement)) stage.focus({ preventScroll: true });
     const target = stage?.contains(document.activeElement) ? document.activeElement : (stage ?? document.body);
@@ -51,7 +59,10 @@
   app.addEventListener('message', ({ data }) => {
     if (typeof data !== 'string') return;
     const [kind, first, second, ...rest] = data.split('\t');
-    if (kind === 'key') {
+    if (kind === 'state?') {
+      lastState = '';
+      reportState();
+    } else if (kind === 'key') {
       dispatchKey(first, second, Number(rest[0]), rest[1] === '1');
     } else if (kind === 'clipboard') {
       const waiting = pending.get(first);
@@ -76,13 +87,31 @@
     const response = await originalFetch.apply(window, args);
     const url = new URL(args[0]?.url ?? args[0], location.href);
     if (response.ok && url.pathname === '/api/status') {
-      response.clone().json().then((status) => {
-        platform = status?.platform === 'macos' ? 'mac' : 'windows';
-        reportState();
-      }, () => {});
+      response.clone().json().then(setPlatform, () => {});
     }
     return response;
   };
+
+  // 로그인된 상태로 열면 호스트가 상태를 HTML에 넣어 주므로 위의 요청이 일어나지 않는다.
+  let initialStatus;
+  Object.defineProperty(window, '__trInitialStatus', {
+    configurable: true,
+    get: () => initialStatus,
+    set: (status) => {
+      initialStatus = status;
+      setPlatform(status);
+    },
+  });
+
+  // 가로챈 키는 Windows의 키 상태에 남지 않아 마우스 이벤트가 Shift나 Win이 눌린 줄 모른다.
+  for (const type of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'wheel', 'pointerdown', 'pointermove', 'pointerup']) {
+    window.addEventListener(type, (event) => {
+      for (const [bit, name] of [[1, 'shiftKey'], [2, 'ctrlKey'], [4, 'altKey'], [8, 'metaKey']]) {
+        if (heldModifiers & bit) Object.defineProperty(event, name, { value: true });
+      }
+    }, { capture: true, passive: true });
+  }
+  window.addEventListener('blur', () => { heldModifiers = 0; });
 
   document.addEventListener('DOMContentLoaded', () => {
     reportState();

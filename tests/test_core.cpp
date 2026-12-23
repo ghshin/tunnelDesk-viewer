@@ -93,8 +93,13 @@ int testHangulKey() {
   CHECK(describe(windows.handle(hangulUp, true, HostPlatform::Windows)) == "consume");
   KeyRouter mac;
   CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume +CapsLock:0 -CapsLock:0");
-  // 뗌을 보내지 않는 키보드에서도 다음 눌림이 동작해야 한다.
-  CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume +CapsLock:0 -CapsLock:0");
+  // 길게 눌러도 언어가 한 번만 바뀌어야 한다.
+  CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume");
+  // 뗌을 보내지 않는 전용 한/영 키는 누를 때마다 동작해야 한다.
+  constexpr KeyEvent dedicatedDown{0x15, 0xF2, false, true};
+  KeyRouter dedicated;
+  CHECK(dedicated.handle(dedicatedDown, true, HostPlatform::Windows).forwards.size() == 2);
+  CHECK(dedicated.handle(dedicatedDown, true, HostPlatform::Windows).forwards.size() == 2);
   return 0;
 }
 
@@ -128,6 +133,7 @@ int testKeysWithSpecialCodes() {
   CHECK(code({0xAF, 0x00, true, true}) == "AudioVolumeUp");
   CHECK(code({0x19, 0x1D, true, true}) == "Lang2");
   CHECK(code({0x7A, 0x57, false, true}) == "F11");
+  CHECK(code({0xE7, 0x31, false, true}) == "dropped");  // 유니코드 글자 1이지 KeyN이 아니다
   CHECK(code({0xB4, 0x00, true, true}) == "dropped");   // 메일 실행 키는 호스트가 모른다
   CHECK(code({0xA2, 0x21D, false, true}) == "dropped"); // AltGr에 딸려 오는 가짜 Ctrl
   return 0;
@@ -136,13 +142,41 @@ int testKeysWithSpecialCodes() {
 int testForgetAndReset() {
   KeyRouter router;
   router.handle(kWinDown, true, HostPlatform::Windows);
-  router.releaseHeld();
+  CHECK(router.releaseHeld().size() == 1); // 원격에 눌린 키의 뗌을 돌려준다
+  CHECK(router.releaseHeld().empty());
   CHECK(describe(router.handle(kTabDown, true, HostPlatform::Windows)) == "consume +Tab:0");
   CHECK(describe(router.handle(kWinUp, true, HostPlatform::Windows)) == "consume");
   // 잠금 화면에서 뗀 키는 뗌을 볼 수 없으므로 돌아올 때 모두 잊는다.
   router.handle(kWinDown, true, HostPlatform::Windows);
-  router.reset();
+  CHECK(router.reset().size() == 2); // Tab과 Win
   CHECK(describe(router.handle(kWinDown, true, HostPlatform::Windows)) == "consume +MetaLeft:8");
+  return 0;
+}
+
+// UAC나 Ctrl+Alt+Del 화면에서 뗀 키는 뗌이 오지 않는다.
+int testMissedKeyUp() {
+  KeyEvent ctrl = kCtrlDown;
+  KeyRouter remote;
+  remote.handle(ctrl, true, HostPlatform::Windows);
+  ctrl.timeMs = 5000;
+  CHECK(describe(remote.handle(ctrl, true, HostPlatform::Windows)) == "consume -ControlLeft:0 +ControlLeft:2");
+
+  KeyRouter local;
+  ctrl.timeMs = 0;
+  local.handle(ctrl, true, HostPlatform::Windows);
+  local.releaseHeld();
+  ctrl.timeMs = 5000;
+  CHECK(describe(local.handle(ctrl, false, HostPlatform::Windows)) == "pass");
+  return 0;
+}
+
+int testReleaseChordRightAfterStateChange() {
+  KeyRouter router;
+  router.handle(kCtrlDown, true, HostPlatform::Windows);
+  router.releaseHeld();
+  router.handle(kAltDown, true, HostPlatform::Windows);
+  router.handle(kShiftDown, true, HostPlatform::Windows);
+  CHECK(router.handle(kEscDown, true, HostPlatform::Windows).release);
   return 0;
 }
 
@@ -159,7 +193,7 @@ int testAddress() {
   CHECK(url(L"http://10.0.0.2:7445/t/A3K9M7") == L"http://10.0.0.2:7445/t/A3K9M7");
   CHECK(origin(L"http://10.0.0.2:7445/t/A3K9M7") == L"http://10.0.0.2:7445");
   for (auto bad : {L"", L"   ", L"file:///c:/x", L"javascript:alert(1)", L"http://", L"a b", L"host:0", L"host:70000",
-                   L"host:12x", L"user@host", L"http://user:pw@host/"}) {
+                   L"host:12x", L"10.0.0.02", L"10.1", L"256.0.0.1", L"user@host", L"http://user:pw@host/"}) {
     CHECK(url(bad) == L"-");
   }
   CHECK(isSameOrigin(L"http://10.0.0.2:7445/display/1", L"http://10.0.0.2:7445"));
@@ -176,7 +210,7 @@ int testAddress() {
 int main() {
   for (auto test : {testForwardsSystemShortcuts, testLeavesKeysAloneWhenNotArmed, testKeyBelongsToWhoeverSawThePress,
                     testReleaseChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
-                    testAddress}) {
+                    testMissedKeyUp, testReleaseChordRightAfterStateChange, testAddress}) {
     if (test() != 0) return 1;
   }
   std::puts("test_core: ALL PASSED");

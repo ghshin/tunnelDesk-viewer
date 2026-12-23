@@ -11,6 +11,10 @@ constexpr uint16_t kVkHangul = 0x15;
 constexpr uint16_t kVkHanja = 0x19;
 // 이 비트가 켜진 키는 AltGr이나 NumLock 때문에 Windows가 만들어 낸 가짜 입력이다.
 constexpr uint16_t kFakeScanBit = 0x200;
+// 프로그램이 넣은 글자다. 스캔 코드 자리에 키가 아니라 유니코드 값이 들어 있다.
+constexpr uint16_t kVkPacket = 0xE7;
+// 자동 반복은 가장 느린 설정에서도 1초 안에 온다. 더 오래됐으면 뗌을 놓친 것이다.
+constexpr uint32_t kMaxRepeatGapMs = 1200;
 
 struct VirtualKeyName { uint16_t virtualKey; const char* name; };
 struct ScanName { uint16_t scanCode; bool extended; const char* name; };
@@ -52,12 +56,14 @@ constexpr ScanName kByScanCode[] = {
   {0x49, true, "PageUp"}, {0x4B, true, "ArrowLeft"}, {0x4D, true, "ArrowRight"}, {0x4F, true, "End"},
   {0x50, true, "ArrowDown"}, {0x51, true, "PageDown"}, {0x52, true, "Insert"}, {0x53, true, "Delete"},
   {0x5D, true, "ContextMenu"},
+  {0x59, false, "NumpadEqual"}, {0x70, false, "KanaMode"}, {0x73, false, "IntlRo"}, {0x79, false, "Convert"},
+  {0x7B, false, "NonConvert"}, {0x7D, false, "IntlYen"}, {0x7E, false, "NumpadComma"},
 };
 
 constexpr size_t kVirtualKeyCount = std::size(kByVirtualKey);
 
 KeyCodeId findCode(const KeyEvent& event) {
-  if (event.scanCode & kFakeScanBit) return 0;
+  if ((event.scanCode & kFakeScanBit) || event.virtualKey == kVkPacket) return 0;
   for (size_t i = 0; i < kVirtualKeyCount; ++i) {
     if (kByVirtualKey[i].virtualKey == event.virtualKey) return static_cast<KeyCodeId>(i + 1);
   }
@@ -82,6 +88,15 @@ uint32_t physicalKey(const KeyEvent& event) {
   return event.scanCode ? event.scanCode | (event.extended ? kExtendedBit : 0) : event.virtualKey | kVirtualKeyBit;
 }
 
+bool isLanguageKey(const KeyEvent& event) {
+  return event.virtualKey == kVkHangul || event.virtualKey == kVkHanja;
+}
+
+// 오른쪽 Alt와 Ctrl 자리의 한/영과 한자 키는 뗌을 보내지만, 전용 키는 누름만 보내는 키보드가 있다.
+bool sendsKeyUp(const KeyEvent& event) {
+  return !isLanguageKey(event) || (event.extended && (event.scanCode == 0x38 || event.scanCode == 0x1D));
+}
+
 } // namespace
 
 const char* keyCodeName(KeyCodeId id) {
@@ -91,10 +106,10 @@ const char* keyCodeName(KeyCodeId id) {
   return index < std::size(kByScanCode) ? kByScanCode[index].name : "";
 }
 
-uint8_t KeyRouter::modifiers() const {
+uint8_t KeyRouter::modifiers(KeyCodeId Held::*code) const {
   uint8_t held = 0;
-  for (const auto& [key, code] : consumed_) {
-    const char* name = keyCodeName(code);
+  for (const auto& [key, state] : consumed_) {
+    const char* name = keyCodeName(state.*code);
     if (std::strncmp(name, "Shift", 5) == 0) held |= kShift;
     else if (std::strncmp(name, "Control", 7) == 0) held |= kControl;
     else if (std::strncmp(name, "Alt", 3) == 0) held |= kAlt;
@@ -111,64 +126,82 @@ Outcome KeyRouter::handle(const KeyEvent& event, bool armed, HostPlatform platfo
     passed_.erase(key);
     const auto held = consumed_.find(key);
     if (held == consumed_.end()) return outcome;
-    const KeyCodeId code = held->second;
+    const KeyCodeId sent = held->second.sent;
     consumed_.erase(held);
     outcome.consume = true;
-    if (code) outcome.forwards.push_back({code, false, false, modifiers()});
+    if (sent) outcome.forwards.push_back({sent, false, false, modifiers(&Held::sent)});
     return outcome;
   }
 
-  if (passed_.contains(key)) return outcome;
-
-  // 한/영과 한자 키는 뗌을 보내지 않는 키보드가 있어 눌릴 때마다 한 번 누른 것으로 보낸다.
-  if (armed && (event.virtualKey == kVkHangul || event.virtualKey == kVkHanja)) {
-    static const KeyCodeId capsLock = findName("CapsLock");
-    const bool switchesMacLanguage = event.virtualKey == kVkHangul && platform == HostPlatform::Mac;
-    const KeyCodeId code = switchesMacLanguage ? capsLock : findCode(event);
-    consumed_[key] = 0;
-    outcome.consume = true;
-    outcome.forwards = {{code, true, false, modifiers()}, {code, false, false, modifiers()}};
-    return outcome;
+  if (const auto passed = passed_.find(key); passed != passed_.end()) {
+    if (event.timeMs - passed->second <= kMaxRepeatGapMs) {
+      passed->second = event.timeMs;
+      return outcome;
+    }
+    passed_.erase(passed);
   }
 
   if (const auto held = consumed_.find(key); held != consumed_.end()) {
-    outcome.consume = true;
-    if (armed && held->second) outcome.forwards.push_back({held->second, true, true, modifiers()});
-    return outcome;
+    Held& state = held->second;
+    if (sendsKeyUp(event) && event.timeMs - state.timeMs <= kMaxRepeatGapMs) {
+      state.timeMs = event.timeMs;
+      outcome.consume = true;
+      if (armed && state.sent) outcome.forwards.push_back({state.sent, true, true, modifiers(&Held::sent)});
+      return outcome;
+    }
+    const KeyCodeId sent = state.sent;
+    consumed_.erase(held);
+    if (sent) outcome.forwards.push_back({sent, false, false, modifiers(&Held::sent)});
   }
 
   if (!armed) {
-    passed_.insert(key);
+    passed_[key] = event.timeMs;
     return outcome;
   }
 
   outcome.consume = true;
-  if (event.virtualKey == kVkEscape && modifiers() == (kControl | kAlt | kShift)) {
+  // 원격에 보낸 키가 아니라 손에 눌린 키로 판단해야 상태가 막 바뀐 뒤에도 빠져나올 수 있다.
+  if (event.virtualKey == kVkEscape && modifiers(&Held::physical) == (kControl | kAlt | kShift)) {
     outcome.release = true;
-    for (const auto& [heldKey, code] : consumed_) {
-      if (code) outcome.forwards.push_back({code, false, false, 0});
-    }
-    releaseHeld();
-    consumed_[key] = 0;
+    outcome.forwards = releaseHeld();
+    consumed_[key] = {0, 0, event.timeMs};
     return outcome;
   }
 
   const KeyCodeId code = findCode(event);
-  consumed_[key] = code;
+  if (isLanguageKey(event)) {
+    static const KeyCodeId capsLock = findName("CapsLock");
+    const bool switchesMacLanguage = event.virtualKey == kVkHangul && platform == HostPlatform::Mac;
+    const KeyCodeId sent = switchesMacLanguage ? capsLock : code;
+    const uint8_t held = modifiers(&Held::sent);
+    consumed_[key] = {0, 0, event.timeMs};
+    outcome.forwards.push_back({sent, true, false, held});
+    outcome.forwards.push_back({sent, false, false, held});
+    return outcome;
+  }
+
+  consumed_[key] = {code, code, event.timeMs};
   if (!code) return outcome;
-  const uint8_t held = modifiers();
+  const uint8_t held = modifiers(&Held::sent);
   outcome.forwards.push_back({code, true, false, held});
   outcome.paste = std::strcmp(keyCodeName(code), "KeyV") == 0 && (held & (kControl | kMeta)) && !(held & kAlt);
   return outcome;
 }
 
-void KeyRouter::releaseHeld() {
-  for (auto& [key, code] : consumed_) code = 0;
+std::vector<Forward> KeyRouter::releaseHeld() {
+  std::vector<Forward> released;
+  for (auto& [key, state] : consumed_) {
+    if (state.sent) released.push_back({state.sent, false, false, 0});
+    state.sent = 0;
+  }
+  return released;
 }
 
-void KeyRouter::reset() {
+std::vector<Forward> KeyRouter::reset() {
+  auto released = releaseHeld();
   consumed_.clear();
   passed_.clear();
+  return released;
 }
 
 } // namespace viewer
