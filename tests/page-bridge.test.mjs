@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../src/page-bridge.js', import.meta.url), 'utf8');
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function openPage({ platform = 'macos' } = {}) {
+  const sent = [];
+  const keys = [];
+  const listeners = {};
+  const elements = {};
+  const addElement = (id, hidden) => {
+    elements[id] = {
+      id, hidden,
+      contains: (other) => other === elements[id],
+      focus() { document.activeElement = this; },
+      dispatchEvent: (event) => keys.push(event),
+    };
+  };
+  addElement('viewer', false);
+  addElement('connection', false);
+  addElement('authForm', false);
+  addElement('stage', false);
+  let mutate;
+  const document = {
+    activeElement: null, documentElement: {}, body: {},
+    getElementById: (id) => elements[id] ?? null,
+    addEventListener: (name, handler) => { listeners[name] = handler; },
+  };
+  const window = {
+    chrome: { webview: {
+      postMessage: (text) => sent.push(text),
+      addEventListener: (name, handler) => { listeners[name] = handler; },
+    } },
+    fetch: async () => Response.json({ platform }),
+  };
+  window.top = window;
+  const navigator = {};
+  vm.runInNewContext(source, {
+    window, document, navigator, URL, DOMException,
+    location: { href: 'http://10.0.0.2:7445/' },
+    KeyboardEvent: class { constructor(type, init) { Object.assign(this, { type }, init); } },
+    MutationObserver: class { constructor(callback) { mutate = callback; } observe() {} },
+  });
+  listeners.DOMContentLoaded();
+  return { sent, keys, elements, window, navigator, document, mutate: () => mutate(), receive: (data) => listeners.message({ data }) };
+}
+
+test('접속 코드 입력칸이 보이는 동안에는 키를 가로채지 않는다', () => {
+  const page = openPage();
+  assert.deepEqual(page.sent, ['state\tlocal\t']);
+  page.elements.connection.hidden = true;
+  page.mutate();
+  page.mutate();
+  assert.deepEqual(page.sent, ['state\tlocal\t', 'state\tremote\t']);
+});
+
+test('화면이 요청하는 상태에서 호스트의 종류를 알아낸다', async () => {
+  const page = openPage();
+  const response = await page.window.fetch('/api/status');
+  assert.equal((await response.json()).platform, 'macos');
+  await settle();
+  assert.equal(page.sent.at(-1), 'state\tlocal\tmac');
+});
+
+test('받은 키를 원격 화면에 전달한다', () => {
+  const page = openPage();
+  page.receive('key\tdown\tTab\t4\t0');
+  page.receive('key\tup\tAltLeft\t0\t0');
+  const [down, up] = page.keys;
+  assert.equal(page.document.activeElement, page.elements.stage);
+  assert.deepEqual([down.type, down.code, down.altKey, down.ctrlKey, down.repeat], ['keydown', 'Tab', true, false, false]);
+  assert.deepEqual([up.type, up.code, up.altKey], ['keyup', 'AltLeft', false]);
+});
+
+test('클립보드는 앱을 거치고, 탭과 줄바꿈이 있는 글자도 그대로 전한다', async () => {
+  const page = openPage();
+  const text = 'a\tb\n한글';
+  const written = page.navigator.clipboard.writeText(text);
+  assert.equal(page.sent.at(-1), `write\t1\t${text}`);
+  page.receive('clipboard\t1\tok\t');
+  assert.equal(await written, undefined);
+
+  const read = page.navigator.clipboard.readText();
+  assert.equal(page.sent.at(-1), 'read\t2');
+  page.receive(`clipboard\t2\tok\t${text}`);
+  assert.equal(await read, text);
+});
+
+test('앱이 거절하면 읽지 못한다', async () => {
+  const page = openPage();
+  const read = page.navigator.clipboard.readText();
+  page.receive('clipboard\t1\tdenied\t');
+  await assert.rejects(read, { name: 'NotAllowedError' });
+});

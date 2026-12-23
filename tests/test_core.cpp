@@ -1,0 +1,184 @@
+#include "Address.h"
+#include "KeyRouter.h"
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace viewer;
+
+#define CHECK(cond)                                                              \
+  do {                                                                           \
+    if (!(cond)) {                                                               \
+      std::fprintf(stderr, "FAIL: %s (%s:%d)\n", #cond, __FILE__, __LINE__);     \
+      return 1;                                                                  \
+    }                                                                            \
+  } while (0)
+
+namespace {
+
+constexpr KeyEvent kAltDown{0xA4, 0x38, false, true}, kAltUp{0xA4, 0x38, false, false};
+constexpr KeyEvent kTabDown{0x09, 0x0F, false, true}, kTabUp{0x09, 0x0F, false, false};
+constexpr KeyEvent kWinDown{0x5B, 0x5B, true, true}, kWinUp{0x5B, 0x5B, true, false};
+constexpr KeyEvent kCtrlDown{0xA2, 0x1D, false, true}, kCtrlUp{0xA2, 0x1D, false, false};
+constexpr KeyEvent kShiftDown{0xA0, 0x2A, false, true};
+constexpr KeyEvent kEscDown{0x1B, 0x01, false, true}, kEscUp{0x1B, 0x01, false, false};
+constexpr KeyEvent kVDown{0x56, 0x2F, false, true};
+
+std::string describe(const Outcome& outcome) {
+  std::string text = outcome.consume ? "consume" : "pass";
+  for (const auto& forward : outcome.forwards) {
+    text += std::string(forward.down ? " +" : " -") + keyCodeName(forward.code) + ":" + std::to_string(forward.modifiers);
+    if (forward.repeat) text += "r";
+  }
+  if (outcome.release) text += " release";
+  if (outcome.paste) text += " paste";
+  return text;
+}
+
+int testForwardsSystemShortcuts() {
+  KeyRouter router;
+  CHECK(describe(router.handle(kAltDown, true, HostPlatform::Windows)) == "consume +AltLeft:4");
+  CHECK(describe(router.handle(kTabDown, true, HostPlatform::Windows)) == "consume +Tab:4");
+  CHECK(describe(router.handle(kTabDown, true, HostPlatform::Windows)) == "consume +Tab:4r");
+  CHECK(describe(router.handle(kTabUp, true, HostPlatform::Windows)) == "consume -Tab:4");
+  CHECK(describe(router.handle(kAltUp, true, HostPlatform::Windows)) == "consume -AltLeft:0");
+  CHECK(describe(router.handle(kWinDown, true, HostPlatform::Mac)) == "consume +MetaLeft:8");
+  CHECK(describe(router.handle(kWinUp, true, HostPlatform::Mac)) == "consume -MetaLeft:0");
+  return 0;
+}
+
+int testLeavesKeysAloneWhenNotArmed() {
+  KeyRouter router;
+  CHECK(describe(router.handle(kWinDown, false, HostPlatform::Windows)) == "pass");
+  CHECK(describe(router.handle(kWinUp, false, HostPlatform::Windows)) == "pass");
+  return 0;
+}
+
+// Alt+Tab으로 viewer에 들어오면 Alt의 눌림은 내 PC가, 뗌은 viewer가 보게 된다.
+int testKeyBelongsToWhoeverSawThePress() {
+  KeyRouter router;
+  CHECK(describe(router.handle(kAltDown, false, HostPlatform::Windows)) == "pass");
+  CHECK(describe(router.handle(kAltDown, true, HostPlatform::Windows)) == "pass");
+  CHECK(describe(router.handle(kAltUp, true, HostPlatform::Windows)) == "pass");
+  CHECK(describe(router.handle(kCtrlDown, true, HostPlatform::Windows)) == "consume +ControlLeft:2");
+  CHECK(describe(router.handle(kCtrlUp, false, HostPlatform::Windows)) == "consume -ControlLeft:0");
+  return 0;
+}
+
+int testReleaseChord() {
+  KeyRouter router;
+  router.handle(kCtrlDown, true, HostPlatform::Windows);
+  router.handle(kAltDown, true, HostPlatform::Windows);
+  router.handle(kShiftDown, true, HostPlatform::Windows);
+  const auto outcome = router.handle(kEscDown, true, HostPlatform::Windows);
+  CHECK(outcome.consume && outcome.release);
+  CHECK(outcome.forwards.size() == 3);
+  for (const auto& forward : outcome.forwards) CHECK(!forward.down);
+  // 손을 떼는 동안의 키가 내 PC나 원격에 새지 않아야 한다.
+  CHECK(describe(router.handle(kEscUp, false, HostPlatform::Windows)) == "consume");
+  CHECK(describe(router.handle(kCtrlUp, false, HostPlatform::Windows)) == "consume");
+  CHECK(describe(router.handle(kAltUp, false, HostPlatform::Windows)) == "consume");
+  // Shift 없이 누르면 평범한 단축키다.
+  KeyRouter other;
+  other.handle(kCtrlDown, true, HostPlatform::Windows);
+  other.handle(kAltDown, true, HostPlatform::Windows);
+  CHECK(!other.handle(kEscDown, true, HostPlatform::Windows).release);
+  return 0;
+}
+
+int testHangulKey() {
+  constexpr KeyEvent hangulDown{0x15, 0x38, true, true}, hangulUp{0x15, 0x38, true, false};
+  KeyRouter windows;
+  CHECK(describe(windows.handle(hangulDown, true, HostPlatform::Windows)) == "consume +Lang1:0 -Lang1:0");
+  CHECK(describe(windows.handle(hangulUp, true, HostPlatform::Windows)) == "consume");
+  KeyRouter mac;
+  CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume +CapsLock:0 -CapsLock:0");
+  // 뗌을 보내지 않는 키보드에서도 다음 눌림이 동작해야 한다.
+  CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume +CapsLock:0 -CapsLock:0");
+  return 0;
+}
+
+int testPasteChord() {
+  KeyRouter router;
+  router.handle(kCtrlDown, true, HostPlatform::Windows);
+  CHECK(router.handle(kVDown, true, HostPlatform::Windows).paste);
+  KeyRouter mac;
+  mac.handle(kWinDown, true, HostPlatform::Mac);
+  CHECK(mac.handle(kVDown, true, HostPlatform::Mac).paste);
+  KeyRouter plain;
+  CHECK(!plain.handle(kVDown, true, HostPlatform::Windows).paste);
+  return 0;
+}
+
+int testKeysWithSpecialCodes() {
+  const auto code = [](KeyEvent event) {
+    KeyRouter router;
+    const auto outcome = router.handle(event, true, HostPlatform::Windows);
+    if (!outcome.consume) return std::string("pass");
+    return outcome.forwards.empty() ? std::string("dropped") : std::string(keyCodeName(outcome.forwards[0].code));
+  };
+  CHECK(code({0xA1, 0x36, true, true}) == "ShiftRight");
+  CHECK(code({0xA3, 0x1D, true, true}) == "ControlRight");
+  CHECK(code({0x24, 0x47, true, true}) == "Home");
+  CHECK(code({0x24, 0x47, false, true}) == "Numpad7");
+  CHECK(code({0x0D, 0x1C, true, true}) == "NumpadEnter");
+  CHECK(code({0x13, 0x45, false, true}) == "Pause");
+  CHECK(code({0x90, 0x45, true, true}) == "NumLock");
+  CHECK(code({0x2C, 0x37, true, true}) == "PrintScreen");
+  CHECK(code({0xAF, 0x00, true, true}) == "AudioVolumeUp");
+  CHECK(code({0x19, 0x1D, true, true}) == "Lang2");
+  CHECK(code({0x7A, 0x57, false, true}) == "F11");
+  CHECK(code({0xB4, 0x00, true, true}) == "dropped");   // 메일 실행 키는 호스트가 모른다
+  CHECK(code({0xA2, 0x21D, false, true}) == "dropped"); // AltGr에 딸려 오는 가짜 Ctrl
+  return 0;
+}
+
+int testForgetAndReset() {
+  KeyRouter router;
+  router.handle(kWinDown, true, HostPlatform::Windows);
+  router.releaseHeld();
+  CHECK(describe(router.handle(kTabDown, true, HostPlatform::Windows)) == "consume +Tab:0");
+  CHECK(describe(router.handle(kWinUp, true, HostPlatform::Windows)) == "consume");
+  // 잠금 화면에서 뗀 키는 뗌을 볼 수 없으므로 돌아올 때 모두 잊는다.
+  router.handle(kWinDown, true, HostPlatform::Windows);
+  router.reset();
+  CHECK(describe(router.handle(kWinDown, true, HostPlatform::Windows)) == "consume +MetaLeft:8");
+  return 0;
+}
+
+int testAddress() {
+  const auto url = [](const wchar_t* text) { auto a = parseAddress(text); return a ? a->url : std::wstring(L"-"); };
+  const auto origin = [](const wchar_t* text) { auto a = parseAddress(text); return a ? a->origin : std::wstring(L"-"); };
+  CHECK(url(L" 10.0.0.2 ") == L"http://10.0.0.2:7445/");
+  CHECK(url(L"my-mac:7444") == L"http://my-mac:7444/");
+  CHECK(url(L"http://10.0.0.2") == L"http://10.0.0.2:7445/");
+  CHECK(url(L"pc.tail1234.ts.net") == L"https://pc.tail1234.ts.net:7443/");
+  CHECK(url(L"HTTPS://PC.ts.net") == L"https://pc.ts.net:7443/");
+  CHECK(url(L"http://pc:80") == L"http://pc/");
+  // QR 주소에는 접속 코드가 들어 있으므로 저장하는 origin에는 남기지 않는다.
+  CHECK(url(L"http://10.0.0.2:7445/t/A3K9M7") == L"http://10.0.0.2:7445/t/A3K9M7");
+  CHECK(origin(L"http://10.0.0.2:7445/t/A3K9M7") == L"http://10.0.0.2:7445");
+  for (auto bad : {L"", L"   ", L"file:///c:/x", L"javascript:alert(1)", L"http://", L"a b", L"host:0", L"host:70000",
+                   L"host:12x", L"user@host", L"http://user:pw@host/"}) {
+    CHECK(url(bad) == L"-");
+  }
+  CHECK(isSameOrigin(L"http://10.0.0.2:7445/display/1", L"http://10.0.0.2:7445"));
+  CHECK(isSameOrigin(L"http://10.0.0.2:7445", L"http://10.0.0.2:7445"));
+  CHECK(!isSameOrigin(L"http://10.0.0.2:74450/", L"http://10.0.0.2:7445"));
+  CHECK(!isSameOrigin(L"http://10.0.0.2:7445.evil.test/", L"http://10.0.0.2:7445"));
+  CHECK(!isSameOrigin(L"about:blank", L"http://10.0.0.2:7445"));
+  CHECK(!isSameOrigin(L"http://a/", L""));
+  return 0;
+}
+
+} // namespace
+
+int main() {
+  for (auto test : {testForwardsSystemShortcuts, testLeavesKeysAloneWhenNotArmed, testKeyBelongsToWhoeverSawThePress,
+                    testReleaseChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
+                    testAddress}) {
+    if (test() != 0) return 1;
+  }
+  std::puts("test_core: ALL PASSED");
+  return 0;
+}

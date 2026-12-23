@@ -1,0 +1,5 @@
+#pragma once
+#define IDD_CONNECT 101
+#define IDC_ADDRESS_LABEL 1001
+#define IDC_ADDRESS 1002
+#define IDC_ADDRESS_HINT 1003
