@@ -2,7 +2,7 @@
 
 # TunnelDesk Viewer
 
-[TunnelDesk](https://github.com/ghshin/tunnelDesk) 호스트에 접속해 **`Alt+Tab`, `Win` 같은 시스템 단축키까지 원격으로 보내는** Windows 앱입니다. 화면, 소리, 파일 전송은 호스트의 웹 접속 화면을 그대로 씁니다.
+[TunnelDesk](https://github.com/ghshin/tunnelDesk) 호스트에 접속해 **`Alt+Tab`, `Win` 같은 시스템 단축키까지 원격으로 보내는** 앱입니다. Windows용은 동작을 확인했고, macOS용은 개발 중이며, Linux는 구조만 준비했습니다. 화면, 소리, 파일 전송은 호스트의 웹 접속 화면을 그대로 씁니다.
 
 > [!IMPORTANT]
 > 개발 중이며 배포 파일은 없습니다. TailRemote, WireGuard 프로젝트와 관련이 없습니다.
@@ -23,7 +23,7 @@
 
 ## 빌드
 
-Visual Studio 2022 Build Tools(C++)와 CMake 3.24 이상이 필요합니다.
+**Windows:** Visual Studio 2022 Build Tools(C++)와 CMake 3.24 이상이 필요합니다.
 
 ```powershell
 cmake -S . -B build -A x64
@@ -34,17 +34,25 @@ node --test tests/*.test.mjs
 
 `build\Release\TunnelDeskViewer.exe`가 만들어집니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
 
+**macOS:** macOS 13 이상과 Xcode Command Line Tools가 필요합니다. `--tests`를 붙이려면 전체 Xcode가 필요합니다.
+
+```bash
+scripts/build-macos.sh
+open ~/Applications/TunnelDesk\ Viewer.app
+```
+
+키를 가로채려면 **손쉬운 사용** 권한을 허용해야 합니다. `Caps Lock`은 원격의 한영 전환으로, `⌘`는 Windows 호스트의 `Win`으로 갑니다.
+
 ## 코드 구성
 
 | 파일 | 역할 |
 |---|---|
-| `src/KeyRouter` | 키를 내 PC와 원격 중 어디로 보낼지 정하는 규칙. Windows API를 쓰지 않는다 |
-| `src/KeyCapture` | 저수준 키보드 훅 |
-| `src/page-bridge.js` | 접속 화면에 넣어 키와 클립보드를 연결하는 스크립트 |
-| `src/ViewerWindow` | 창, 메뉴, WebView2 |
+| `src/core` | 함께 쓰는 키 규칙, 주소 처리, 접속 화면 연결 스크립트 |
+| `src/windows` | 창, 메뉴, 클립보드, 키보드 훅 (C++, WebView2) |
+| `src/macos` | 창, 메뉴, 클립보드, 키 가로채기 (Swift, WKWebView) |
 
 설계 이유는 [docs/decisions](docs/decisions/)에 있습니다.
 
 ## 라이선스
 
-[AGPL-3.0](LICENSE). 키를 가로채 접속 화면에 넘기는 방식은 [cokactail-viewer](https://github.com/kstost/cokactail-viewer)(AGPL-3.0)를 참고했습니다.
+[AGPL-3.0](LICENSE). macOS의 키 가로채기, `Caps Lock` 처리, 화면 멈춤 방지는 [cokactail-viewer](https://github.com/kstost/cokactail-viewer)(AGPL-3.0)의 코드를 고쳐 썼고, 해당 파일에 출처를 적었습니다.
