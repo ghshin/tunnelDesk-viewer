@@ -97,6 +97,16 @@ bool sendsKeyUp(const KeyEvent& event) {
   return !isLanguageKey(event) || (event.extended && (event.scanCode == 0x38 || event.scanCode == 0x1D));
 }
 
+// macOS의 "다음 입력 소스 선택" 기본 단축키다. 원격에서 넣은 Caps Lock으로는 언어가 바뀌지 않는다.
+void appendMacLanguageSwitch(std::vector<Forward>& forwards) {
+  static const KeyCodeId control = findName("ControlLeft"), option = findName("AltLeft"), space = findName("Space");
+  constexpr uint8_t kBoth = kControl | kAlt;
+  forwards.insert(forwards.end(), {
+    {control, true, false, kControl}, {option, true, false, kBoth}, {space, true, false, kBoth},
+    {space, false, false, kBoth}, {option, false, false, kControl}, {control, false, false, 0},
+  });
+}
+
 } // namespace
 
 const char* keyCodeName(KeyCodeId id) {
@@ -170,13 +180,14 @@ Outcome KeyRouter::handle(const KeyEvent& event, bool armed, HostPlatform platfo
 
   const KeyCodeId code = findCode(event);
   if (isLanguageKey(event)) {
-    static const KeyCodeId capsLock = findName("CapsLock");
-    const bool switchesMacLanguage = event.virtualKey == kVkHangul && platform == HostPlatform::Mac;
-    const KeyCodeId sent = switchesMacLanguage ? capsLock : code;
     const uint8_t held = modifiers(&Held::sent);
     consumed_[key] = {0, 0, event.timeMs};
-    outcome.forwards.push_back({sent, true, false, held});
-    outcome.forwards.push_back({sent, false, false, held});
+    if (event.virtualKey == kVkHangul && platform == HostPlatform::Mac) {
+      if (!held) appendMacLanguageSwitch(outcome.forwards);
+      return outcome;
+    }
+    outcome.forwards.push_back({code, true, false, held});
+    outcome.forwards.push_back({code, false, false, held});
     return outcome;
   }
 

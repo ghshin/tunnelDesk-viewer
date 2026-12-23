@@ -92,9 +92,14 @@ int testHangulKey() {
   CHECK(describe(windows.handle(hangulDown, true, HostPlatform::Windows)) == "consume +Lang1:0 -Lang1:0");
   CHECK(describe(windows.handle(hangulUp, true, HostPlatform::Windows)) == "consume");
   KeyRouter mac;
-  CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume +CapsLock:0 -CapsLock:0");
+  CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) ==
+        "consume +ControlLeft:2 +AltLeft:6 +Space:6 -Space:6 -AltLeft:2 -ControlLeft:0");
   // 길게 눌러도 언어가 한 번만 바뀌어야 한다.
   CHECK(describe(mac.handle(hangulDown, true, HostPlatform::Mac)) == "consume");
+  // 다른 수정자를 누르고 있으면 조합이 달라지고 그 키까지 떼게 되므로 보내지 않는다.
+  KeyRouter withModifier;
+  withModifier.handle(kCtrlDown, true, HostPlatform::Mac);
+  CHECK(describe(withModifier.handle(hangulDown, true, HostPlatform::Mac)) == "consume");
   // 뗌을 보내지 않는 전용 한/영 키는 누를 때마다 동작해야 한다.
   constexpr KeyEvent dedicatedDown{0x15, 0xF2, false, true};
   KeyRouter dedicated;
