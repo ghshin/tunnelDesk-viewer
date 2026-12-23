@@ -41,7 +41,7 @@ scripts/build-macos.sh
 open ~/Applications/TunnelDesk\ Viewer.app
 ```
 
-키를 가로채려면 **손쉬운 사용** 권한을 허용해야 합니다. `Caps Lock`은 원격의 한영 전환으로, `⌘`는 Windows 호스트의 `Win`으로 갑니다.
+키를 가로채려면 **손쉬운 사용** 권한을 허용해야 합니다. `Caps Lock`은 원격의 한영 전환으로, `⌘`는 Windows 호스트의 `Win`으로 갑니다. 앱을 강제로 종료한 뒤 Mac의 단축키가 동작하지 않으면 앱을 한 번 다시 실행하세요.
 
 ## 코드 구성
 

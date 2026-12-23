@@ -260,8 +260,9 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     private func loadFailed(_ error: Error) {
         let error = error as NSError
         // 취소하거나 다운로드로 바뀐 이동은 실패가 아니다.
-        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        if error.domain == "WebKitErrorDomain" && error.code == 102 { return }
+        let isCancelled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
+        let becameDownload = error.domain == "WebKitErrorDomain" && error.code == 102
+        if isCancelled || becameDownload { return post("state?") } // 화면은 그대로이므로 키 전달을 이어 간다
         KeyCapture.shared.setRemoteShowing(false)
         askRetry(error.localizedDescription)
     }
@@ -276,8 +277,13 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
             alert.messageText = Strings.loadFailed
             alert.informativeText = [Strings.loadFailedHint, reason].filter { !$0.isEmpty }.joined(separator: "\n\n")
             alert.addButton(withTitle: Strings.retry)
+            alert.addButton(withTitle: Strings.otherAddress)
             alert.addButton(withTitle: Strings.cancel)
-            if ask(alert) == .alertFirstButtonReturn { reload() }
+            switch ask(alert) {
+            case .alertFirstButtonReturn: reload()
+            case .alertSecondButtonReturn: askAddress()
+            default: break
+            }
         }
     }
 
@@ -299,6 +305,16 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
             number += 1
         }
         completionHandler(destination)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) { NSApp.requestUserAttention(.informationalRequest) }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = Strings.downloadFailed
+        alert.informativeText = error.localizedDescription
+        _ = ask(alert)
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,

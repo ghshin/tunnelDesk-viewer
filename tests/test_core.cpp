@@ -109,9 +109,10 @@ int testHangulKey() {
   TestRouter withModifier;
   withModifier.handle(kCtrlDown, true, HostPlatform::Mac);
   CHECK(describe(withModifier.handle(hangulDown, true, HostPlatform::Mac)) == "consume");
-  // 뗌을 보내지 않는 전용 한/영 키는 누를 때마다 동작해야 한다.
+  // 뗌을 보내지 않는 전용 한/영 키는 누를 때마다 동작해야 한다. 내 PC에서 누른 직후에도 마찬가지다.
   constexpr WindowsKeyEvent dedicatedDown{0x15, 0xF2, false, true};
   TestRouter dedicated;
+  CHECK(!dedicated.handle(dedicatedDown, false, HostPlatform::Windows).consume);
   CHECK(dedicated.handle(dedicatedDown, true, HostPlatform::Windows).forwards.size() == 2);
   CHECK(dedicated.handle(dedicatedDown, true, HostPlatform::Windows).forwards.size() == 2);
   return 0;

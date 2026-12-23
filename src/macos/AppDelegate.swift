@@ -86,8 +86,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 메뉴. 단축키는 원격 화면이 앞에 있지 않을 때만 동작한다.
 
-    @objc private func changeAddress() { viewer.askAddress() }
-    @objc private func reload() { viewer.reload() }
+    @objc private func changeAddress() {
+        guard hasStarted else { return startWhenPermitted() }
+        viewer.askAddress()
+    }
+    @objc private func reload() {
+        guard hasStarted else { return startWhenPermitted() }
+        viewer.reload()
+    }
     @objc private func signOut() { viewer.signOut() }
     @objc private func sendCtrlAltDel() { viewer.sendCtrlAltDel() }
 

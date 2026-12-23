@@ -99,7 +99,8 @@ Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platfo
   }
 
   if (!armed) {
-    passed_[key] = event.timeMs;
+    // 뗌이 없는 키를 기억하면 원격 화면으로 옮긴 뒤의 다음 누름까지 내 PC로 간다.
+    if (event.sendsKeyUp) passed_[key] = event.timeMs;
     return outcome;
   }
 
