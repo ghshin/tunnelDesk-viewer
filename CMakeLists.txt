@@ -24,3 +24,5 @@ add_executable(TunnelDeskViewer WIN32 src/main.cpp src/Clipboard.cpp src/KeyCapt
 target_include_directories(TunnelDeskViewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(TunnelDeskViewer PRIVATE VIEWER_VERSION=L"${PROJECT_VERSION}")
 target_link_libraries(TunnelDeskViewer PRIVATE core webview2 user32 gdi32 shell32 shlwapi ole32 advapi32 wtsapi32 version)
+# 리소스 컴파일러는 아이콘 파일의 변경을 추적하지 않는다.
+set_source_files_properties(src/app.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico")

@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" width="96" height="96" alt="TunnelDesk Viewer" />
+
 # TunnelDesk Viewer
 
 [TunnelDesk](https://github.com/ghshin/tunnelDesk) 호스트에 접속해 **`Alt+Tab`, `Win` 같은 시스템 단축키까지 원격으로 보내는** Windows 앱입니다. 화면, 소리, 파일 전송은 호스트의 웹 접속 화면을 그대로 씁니다.

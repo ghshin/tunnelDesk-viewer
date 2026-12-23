@@ -1,4 +1,5 @@
 #pragma once
+#define IDI_APP 1
 #define IDD_CONNECT 101
 #define IDC_ADDRESS_LABEL 1001
 #define IDC_ADDRESS 1002

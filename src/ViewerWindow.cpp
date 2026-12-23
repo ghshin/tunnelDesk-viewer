@@ -135,7 +135,7 @@ bool ViewerWindow::create(HINSTANCE instance, int show, const std::wstring& init
   windowClass.lpfnWndProc = windowProcedure;
   windowClass.hInstance = instance;
   windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  windowClass.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  windowClass.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
   windowClass.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
   windowClass.lpszClassName = kWindowClass;
   RegisterClassW(&windowClass);
