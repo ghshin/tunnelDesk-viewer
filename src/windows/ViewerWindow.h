@@ -3,14 +3,18 @@
 #include "KeyCapture.h"
 #include <WebView2.h>
 #include <string>
+#include <vector>
 #include <windows.h>
 #include <wrl/client.h>
 
 namespace viewer {
 
+// 다른 원격 화면을 여는 창에 붙인다. 소리는 처음 연 창에서만 난다.
+inline constexpr wchar_t kMutedOption[] = L"--muted";
+
 class ViewerWindow {
 public:
-  bool create(HINSTANCE instance, int show, const std::wstring& initialAddress);
+  bool create(HINSTANCE instance, int show, const std::wstring& initialAddress, bool muted);
 
 private:
   static LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM w, LPARAM l);
@@ -27,6 +31,11 @@ private:
   void askAddress();
   void signOut();
   void resizeWebView();
+  void setMuted(bool muted);
+  void setDisplays(const std::vector<std::wstring>& idsAndLabels);
+  void fillDisplayMenu();
+  void openDisplay(size_t index);
+  void updateTitle();
 
   void sendKey(const Forward& forward);
   void sendCtrlAltDel();
@@ -37,7 +46,15 @@ private:
 
   HWND window_ = nullptr;
   HINSTANCE instance_ = nullptr;
+  struct RemoteDisplay {
+    std::wstring url;
+    std::wstring label;
+  };
+
   Address address_;
+  std::vector<RemoteDisplay> displays_;
+  HMENU displayMenu_ = nullptr;
+  bool muted_ = false;
   KeyCapture capture_;
   bool remoteVisible_ = false;
   bool isAskingRetry_ = false;

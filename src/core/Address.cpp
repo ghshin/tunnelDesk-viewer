@@ -7,6 +7,8 @@ namespace {
 constexpr int kDirectPort = 7445;
 constexpr int kTailscalePort = 7443;
 constexpr int kMaxPort = 65535;
+constexpr size_t kMaxDisplayId = 256;
+constexpr std::wstring_view kDisplayPath = L"/display/";
 
 std::wstring lower(std::wstring_view text) {
   std::wstring result(text);
@@ -83,6 +85,28 @@ bool isSameOrigin(std::wstring_view url, std::wstring_view origin) {
   if (origin.empty() || !url.starts_with(origin)) return false;
   const auto rest = url.substr(origin.size());
   return rest.empty() || rest[0] == L'/' || rest[0] == L'?' || rest[0] == L'#';
+}
+
+std::wstring displayUrl(std::wstring_view origin, std::wstring_view encodedId) {
+  // encodeURIComponent가 만드는 글자만 받는다.
+  const auto isAllowed = [](wchar_t c) {
+    return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') ||
+           (c != L'\0' && std::wstring_view(L"%-_.!~*'()").find(c) != std::wstring_view::npos);
+  };
+  if (encodedId.empty() || encodedId.size() > kMaxDisplayId) return {};
+  if (!std::all_of(encodedId.begin(), encodedId.end(), isAllowed)) return {};
+  return std::wstring(origin).append(kDisplayPath).append(encodedId);
+}
+
+std::wstring reloadUrl(std::wstring_view current, std::wstring_view origin) {
+  if (isSameOrigin(current, origin)) {
+    const auto path = current.substr(origin.size());
+    if (path.starts_with(kDisplayPath)) {
+      const auto id = path.substr(kDisplayPath.size());
+      if (auto url = displayUrl(origin, id.substr(0, id.find_first_of(L"?#"))); !url.empty()) return url;
+    }
+  }
+  return std::wstring(origin) + L"/";
 }
 
 } // namespace viewer

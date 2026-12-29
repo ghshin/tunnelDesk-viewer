@@ -248,12 +248,29 @@ int testAddress() {
   return 0;
 }
 
+int testDisplayAddress() {
+  const std::wstring origin = L"http://10.0.0.2:7445";
+  // 접속 코드나 물음표 뒤의 값은 다시 열 주소에 남기지 않는다.
+  CHECK(reloadUrl(L"http://10.0.0.2:7445/display/%5C%5C.%5CDISPLAY2?codec=h264#x", origin) ==
+        L"http://10.0.0.2:7445/display/%5C%5C.%5CDISPLAY2");
+  CHECK(reloadUrl(L"http://10.0.0.2:7445/t/A3K9M7", origin) == L"http://10.0.0.2:7445/");
+  CHECK(reloadUrl(L"http://10.0.0.2:7445/display/", origin) == L"http://10.0.0.2:7445/");
+  CHECK(reloadUrl(L"http://10.0.0.2:7445/display/a/b", origin) == L"http://10.0.0.2:7445/");
+  CHECK(reloadUrl(L"http://other/display/1", origin) == L"http://10.0.0.2:7445/");
+  // 호스트가 보낸 번호는 새 창의 실행 인자가 되므로 따옴표나 공백을 받지 않는다.
+  CHECK(displayUrl(origin, L"%5C%5C.%5CDISPLAY2") == L"http://10.0.0.2:7445/display/%5C%5C.%5CDISPLAY2");
+  for (auto bad : {L"", L"a b", L"a\" --x", L"a/b", L"a\\", L"\xD55C"}) CHECK(displayUrl(origin, bad).empty());
+  CHECK(displayUrl(origin, std::wstring(1000, L'a')).empty());
+  return 0;
+}
+
 } // namespace
 
 int main() {
   for (auto test : {testForwardsSystemShortcuts, testLeavesKeysAloneWhenNotArmed, testKeyBelongsToWhoeverSawThePress,
                     testReleaseChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
-                    testMissedKeyUp, testReleaseChordRightAfterStateChange, testCoreInterface, testAddress}) {
+                    testMissedKeyUp, testReleaseChordRightAfterStateChange, testCoreInterface, testAddress,
+                    testDisplayAddress}) {
     if (test() != 0) return 1;
   }
   std::puts("test_core: ALL PASSED");

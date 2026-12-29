@@ -134,3 +134,25 @@ test('앱이 거절하면 읽지 못한다', async () => {
   page.receive('clipboard\t1\tdenied\t');
   await assert.rejects(read, { name: 'NotAllowedError' });
 });
+
+const displays = [
+  { id: '\\\\.\\DISPLAY1', name: '\\\\.\\DISPLAY1', width: 1536, height: 864, pixelWidth: 1920, pixelHeight: 1080 },
+  { id: '7', name: 'Studio\tDisplay', width: 2560, height: 1440 },
+];
+const displaysMessage = 'displays\t%5C%5C.%5CDISPLAY1\tDISPLAY1 (1920×1080)\t7\tStudio Display (2560×1440)';
+
+test('호스트의 화면 목록을 앱에 알리고, 바뀌지 않으면 다시 알리지 않는다', () => {
+  const page = openPage({ initialStatus: { platform: 'windows', displays } });
+  const messages = () => page.sent.filter((text) => text.startsWith('displays'));
+  assert.deepEqual(messages(), [displaysMessage]);
+  page.window.__trInitialStatus = { platform: 'windows', displays };
+  assert.equal(messages().length, 1);
+  page.window.__trInitialStatus = { platform: 'windows', displays: [] };
+  assert.equal(messages().at(-1), 'displays');
+});
+
+test('앱이 물으면 화면 목록도 다시 알린다', () => {
+  const page = openPage({ initialStatus: { platform: 'windows', displays } });
+  page.receive('state?');
+  assert.equal(page.sent.filter((text) => text === displaysMessage).length, 2);
+});

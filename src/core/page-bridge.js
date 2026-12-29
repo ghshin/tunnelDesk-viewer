@@ -1,6 +1,6 @@
 // 호스트의 접속 화면에 넣는 스크립트. 앱과 탭으로 나눈 문자열을 주고받는다.
 // 앱 -> 화면: state? / key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
-// 화면 -> 앱: state, remote|local, platform / write, id, text / read, id
+// 화면 -> 앱: state, remote|local, platform / write, id, text / read, id / displays, (주소용 번호, 이름)...
 (() => {
   // Windows의 WebView2와 macOS의 WKWebView는 메시지를 주고받는 방법만 다르다.
   const webkit = window.webkit?.messageHandlers?.viewer;
@@ -14,6 +14,7 @@
 
   let platform = '';
   let lastState = '';
+  let displays = '';
   let heldModifiers = 0;
   let nextRequest = 1;
   const pending = new Map();
@@ -32,10 +33,24 @@
     app.postMessage(state);
   }
 
-  function setPlatform(status) {
+  function displayLabel({ id, name, width, height, pixelWidth, pixelHeight }) {
+    const shortName = String(name || id).replace(/^\\\\\.\\/, '').replace(/[\t\r\n]/g, ' ');
+    return `${shortName} (${pixelWidth || width}×${pixelHeight || height})`;
+  }
+
+  function setDisplays(list) {
+    if (!Array.isArray(list)) return;
+    const message = ['displays', ...list.flatMap((display) => [encodeURIComponent(display.id), displayLabel(display)])].join('\t');
+    if (message === displays) return;
+    displays = message;
+    app.postMessage(message);
+  }
+
+  function setStatus(status) {
     if (!status?.platform) return;
     platform = status.platform === 'macos' ? 'mac' : 'windows';
     reportState();
+    setDisplays(status.displays);
   }
 
   function dispatchKey(type, code, modifiers, repeat) {
@@ -69,6 +84,7 @@
     if (kind === 'state?') {
       lastState = '';
       reportState();
+      if (displays) app.postMessage(displays);
     } else if (kind === 'key') {
       dispatchKey(first, second, Number(rest[0]), rest[1] === '1');
     } else if (kind === 'clipboard') {
@@ -94,7 +110,7 @@
     const response = await originalFetch.apply(window, args);
     const url = new URL(args[0]?.url ?? args[0], location.href);
     if (response.ok && url.pathname === '/api/status') {
-      response.clone().json().then(setPlatform, () => {});
+      response.clone().json().then(setStatus, () => {});
     }
     return response;
   };
@@ -106,7 +122,7 @@
     get: () => initialStatus,
     set: (status) => {
       initialStatus = status;
-      setPlatform(status);
+      setStatus(status);
     },
   });
 
