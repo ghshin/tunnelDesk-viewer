@@ -2,7 +2,14 @@
 // 앱 -> 화면: state? / key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
 // 화면 -> 앱: state, remote|local, platform / write, id, text / read, id
 (() => {
-  const app = window.chrome?.webview;
+  // Windows의 WebView2와 macOS의 WKWebView는 메시지를 주고받는 방법만 다르다.
+  const webkit = window.webkit?.messageHandlers?.viewer;
+  const app = window.chrome?.webview ?? (webkit && {
+    postMessage: (text) => webkit.postMessage(text),
+    addEventListener: (_name, listener) => {
+      window.__viewerReceive = (data) => listener({ data });
+    },
+  });
   if (!app || window.top !== window) return;
 
   let platform = '';
