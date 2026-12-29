@@ -31,7 +31,10 @@ private:
   void showHosts();
   void openHost(const Address& address);
   void launchViewer(const std::wstring& url, bool muted);
-  void forgetLogin(const std::wstring& origin);
+  bool forgetLogin(const std::wstring& origin);
+  void finishForgetting(const std::wstring& origin, HRESULT result);
+  void refreshHostName();
+  void close();
   void signOut();
   void resizeWebView();
   void setMuted(bool muted);
@@ -60,6 +63,8 @@ private:
   HMENU displayMenu_ = nullptr;
   bool muted_ = false;
   bool isChoosingHost_ = false;
+  bool isClosing_ = false;
+  int pendingForgets_ = 0;
   std::wstring hostName_;
   KeyCapture capture_;
   bool remoteVisible_ = false;

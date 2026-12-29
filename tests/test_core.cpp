@@ -286,6 +286,9 @@ int testHostList() {
   CHECK(hosts[2].name == L"Home");
   hosts = withHostName(hosts, pc, std::wstring(500, L'a'), NameSource::User);
   CHECK(hosts[2].name.size() == 64);
+  // 두 칸을 쓰는 글자를 반으로 자르지 않는다.
+  hosts = withHostName(hosts, pc, std::wstring(63, L'a') + L"\xD83D\xDE00", NameSource::User);
+  CHECK(hosts[2].name == std::wstring(63, L'a'));
   CHECK(withHostName(hosts, L"http://unknown:7445", L"x", NameSource::Host).size() == 3);
 
   hosts = withoutHost(hosts, mac);

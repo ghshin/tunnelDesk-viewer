@@ -2,6 +2,7 @@
 #include "HostStore.h"
 #include "Strings.h"
 #include "resource.h"
+#include <algorithm>
 #include <commctrl.h>
 
 namespace viewer {
@@ -11,7 +12,7 @@ constexpr int kMaxNameInput = 64;
 
 struct ListDialog {
   HINSTANCE instance;
-  const std::function<void(const std::wstring&)>& forgetLogin;
+  const std::function<bool(const std::wstring&)>& forgetLogin;
   std::vector<SavedHost> hosts;
   std::optional<Address> chosen;
 };
@@ -126,15 +127,20 @@ void remove(HWND dialog, ListDialog& state) {
   const std::wstring question = hostLabel(state.hosts[row]) + L"\n\n" + text(Text::HostsRemoveConfirm);
   if (MessageBoxW(dialog, question.c_str(), kTitle, MB_ICONQUESTION | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return;
   const std::wstring origin = state.hosts[row].origin;
+  if (!state.forgetLogin(origin)) {
+    MessageBoxW(dialog, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+    return;
+  }
   saveChange(dialog, [&](auto hosts) { return withoutHost(std::move(hosts), origin); });
-  state.forgetLogin(origin);
   fillList(dialog, state, row);
+  SetFocus(listOf(dialog)); // 목록이 비면 꺼진 버튼에 포커스가 남는다
 }
 
 void rename(HWND dialog, ListDialog& state, const NMLVDISPINFOW& edited) {
   const int row = edited.item.iItem;
   if (!edited.item.pszText || row < 0 || row >= static_cast<int>(state.hosts.size())) return;
   const std::wstring origin = state.hosts[row].origin, name = edited.item.pszText;
+  if (name == hostLabel(state.hosts[row])) return; // 고치지 않은 주소가 이름으로 굳지 않게 한다
   saveChange(dialog, [&](auto hosts) { return withHostName(std::move(hosts), origin, name, NameSource::User); });
   // 앞뒤 공백을 지우거나 이름을 비우면 입력한 것과 다르게 보이므로 저장한 것으로 다시 적는다.
   state.hosts = withHostName(std::move(state.hosts), origin, name, NameSource::User);
@@ -195,7 +201,7 @@ INT_PTR CALLBACK listDialog(HWND dialog, UINT message, WPARAM w, LPARAM l) {
 
 } // namespace
 
-std::optional<Address> chooseHost(HINSTANCE instance, HWND parent, const std::function<void(const std::wstring&)>& forgetLogin) {
+std::optional<Address> chooseHost(HINSTANCE instance, HWND parent, const std::function<bool(const std::wstring&)>& forgetLogin) {
   if (loadHosts().empty()) return askAddress(instance, parent);
   const INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
   InitCommonControlsEx(&controls);

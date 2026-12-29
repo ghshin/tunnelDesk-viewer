@@ -13,7 +13,10 @@ std::wstring cleanName(std::wstring_view name) {
   const auto first = result.find_first_not_of(L' ');
   if (first == result.npos) return {};
   result = result.substr(first, result.find_last_not_of(L' ') - first + 1);
-  return result.substr(0, kMaxNameLength);
+  if (result.size() <= kMaxNameLength) return result;
+  const wchar_t last = result[kMaxNameLength - 1];
+  const bool splitsPair = last >= 0xD800 && last <= 0xDBFF; // UTF-16에서 두 칸을 쓰는 글자의 앞쪽
+  return result.substr(0, kMaxNameLength - (splitsPair ? 1 : 0));
 }
 
 } // namespace

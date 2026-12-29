@@ -31,7 +31,11 @@ constexpr wchar_t kHostProperty[] = L"TunnelDeskViewer.Host";
 constexpr UINT kLoadFailedMessage = WM_APP + 3;
 constexpr UINT kRecreateMessage = WM_APP + 4;
 constexpr UINT kWebViewFailedMessage = WM_APP + 5;
-constexpr UINT kSignOutFailedMessage = WM_APP + 6;
+constexpr UINT kForgetDoneMessage = WM_APP + 6; // wParam은 성공 여부다
+
+// 로그인을 지우는 중에 창을 닫으면 끝날 때까지 이만큼 기다린다.
+constexpr UINT_PTR kCloseTimer = 1;
+constexpr UINT kCloseTimeoutMs = 5000;
 
 ViewerWindow* activeWindow = nullptr; // WinEvent 콜백에는 사용자 데이터를 넘길 수 없다
 
@@ -41,6 +45,12 @@ enum Command { kShowHosts = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kSho
 // wParam은 호스트의 urlMark다.
 UINT signedOutMessage() {
   static const UINT message = RegisterWindowMessageW(L"TunnelDeskViewer.SignedOut");
+  return message;
+}
+
+// 다른 창에서 이 호스트를 다시 골랐다. 연결에 실패한 창이면 다시 연결한다.
+UINT chosenAgainMessage() {
+  static const UINT message = RegisterWindowMessageW(L"TunnelDeskViewer.ChosenAgain");
   return message;
 }
 
@@ -62,6 +72,7 @@ bool activateViewer(HWND self, const wchar_t* property, const std::wstring& url)
     if (GetPropW(other, property) != urlMark(url)) continue;
     if (IsIconic(other)) ShowWindowAsync(other, SW_RESTORE);
     SetForegroundWindow(other);
+    PostMessageW(other, chosenAgainMessage(), 0, 0);
     return true;
   }
   return false;
@@ -141,7 +152,10 @@ bool ViewerWindow::create(HINSTANCE instance, int show, const std::wstring& init
   activeWindow = this;
   desktopHook_ = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr, desktopSwitched, 0, 0,
                                  WINEVENT_OUTOFCONTEXT);
-  if (auto parsed = parseAddress(initialAddress)) address_ = *parsed;
+  if (auto parsed = parseAddress(initialAddress)) {
+    address_ = *parsed;
+    if (!muted) updateHosts([&](auto hosts) { return withRecentHost(hosts, address_.origin); }); // 모니터를 연 창은 뺀다
+  }
   ShowWindow(window_, show);
   if (!capture_.start(window_)) MessageBoxW(window_, text(Text::HookFailed), kTitle, MB_ICONWARNING);
   createWebView();
@@ -310,11 +324,7 @@ void CALLBACK ViewerWindow::desktopSwitched(HWINEVENTHOOK, DWORD, HWND, LONG, LO
 void ViewerWindow::connect(const Address& address) {
   if (address.origin.empty()) return showHosts();
   address_ = address;
-  // 새로 고침 때는 목록을 건드리지 않는다. 접속 중인 호스트를 목록에서 지워도 다시 들어가지 않게 한다.
-  if (GetPropW(window_, kHostProperty) != urlMark(address_.origin)) {
-    updateHosts([&](auto hosts) { return withRecentHost(hosts, address_.origin); });
-    SetPropW(window_, kHostProperty, urlMark(address_.origin));
-  }
+  SetPropW(window_, kHostProperty, urlMark(address_.origin));
   setRemoteVisible(false);
   if (!webView_) return; // WebView가 준비되면 이 주소를 연다
   webView_->Navigate(address_.url.c_str());
@@ -324,19 +334,25 @@ void ViewerWindow::connect(const Address& address) {
 void ViewerWindow::showHosts() {
   if (isChoosingHost_) return;
   isChoosingHost_ = true;
-  const auto chosen = chooseHost(instance_, window_, [this](const std::wstring& origin) { forgetLogin(origin); });
+  const auto chosen = chooseHost(instance_, window_, [this](const std::wstring& origin) { return forgetLogin(origin); });
   isChoosingHost_ = false;
+  refreshHostName();
   if (chosen) openHost(*chosen);
-  else if (address_.origin.empty()) DestroyWindow(window_); // 접속하지 않은 빈 창을 남기지 않는다
+  else if (address_.origin.empty()) close(); // 접속하지 않은 빈 창을 남기지 않는다
 }
 
 // 창 하나는 호스트 하나만 맡는다. 이미 접속한 창에서 다른 호스트를 고르면 새 창으로 연다.
 void ViewerWindow::openHost(const Address& address) {
   const bool isUnused = address_.origin.empty();
+  // 직접 골랐을 때만 목록에 넣는다. 새로 고침은 지운 호스트를 되살리지 않는다.
+  if (!updateHosts([&](auto hosts) { return withRecentHost(hosts, address.origin); })) {
+    MessageBoxW(window_, text(Text::HostsSaveFailed), kTitle, MB_ICONWARNING);
+  }
   if (address.origin == address_.origin) {
-    if (address.url != address.origin + L"/") connect(address); // 접속 코드가 든 주소를 넣었을 때만 다시 연다
+    if (address.url != address.origin + L"/") connect(address); // 접속 코드가 든 주소
+    else if (!remoteVisible_) connect(address_);                 // 연결에 실패했던 호스트
   } else if (activateViewer(window_, kHostProperty, address.origin)) {
-    if (isUnused) DestroyWindow(window_);
+    if (isUnused) close();
   } else if (isUnused) {
     connect(address);
   } else {
@@ -346,12 +362,12 @@ void ViewerWindow::openHost(const Address& address) {
 
 void ViewerWindow::signOut() {
   if (address_.origin.empty() || MessageBoxW(window_, text(Text::SignOutConfirm), kTitle, MB_ICONQUESTION | MB_OKCANCEL) != IDOK) return;
-  forgetLogin(address_.origin);
+  if (!forgetLogin(address_.origin)) MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
 }
 
 // 로그인 쿠키에는 접속 코드가 들어 있고 방문 기록에도 코드가 든 주소가 남을 수 있다.
 // 쿠키는 이 호스트의 것만, 접속에 필요 없는 방문 기록은 모두 지운다.
-void ViewerWindow::forgetLogin(const std::wstring& origin) {
+bool ViewerWindow::forgetLogin(const std::wstring& origin) {
   ComPtr<ICoreWebView2_13> webView13;
   ComPtr<ICoreWebView2CookieManager> cookies;
   HRESULT result = webView_ ? webView_.As(&webView13) : E_NOT_VALID_STATE;
@@ -375,18 +391,40 @@ void ViewerWindow::forgetLogin(const std::wstring& origin) {
                                                                            COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE);
           found = profile2->ClearBrowsingData(kinds, Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
             [this, origin](HRESULT cleared) -> HRESULT {
-              if (FAILED(cleared)) PostMessageW(window_, kSignOutFailedMessage, 0, 0);
-              const auto mark = reinterpret_cast<WPARAM>(urlMark(origin));
-              PostMessageW(window_, signedOutMessage(), mark, 0);
-              for (HWND other : otherViewers(window_)) PostMessageW(other, signedOutMessage(), mark, 0);
+              finishForgetting(origin, cleared);
               return S_OK;
             }).Get());
         }
-        if (FAILED(found)) PostMessageW(window_, kSignOutFailedMessage, 0, 0);
+        if (FAILED(found)) finishForgetting(origin, found);
         return S_OK;
       }).Get());
   }
-  if (FAILED(result)) PostMessageW(window_, kSignOutFailedMessage, 0, 0);
+  if (SUCCEEDED(result)) ++pendingForgets_;
+  return SUCCEEDED(result);
+}
+
+// 중간에 실패해도 쿠키는 이미 지워졌을 수 있으므로 열린 창은 모두 새로 고친다.
+void ViewerWindow::finishForgetting(const std::wstring& origin, HRESULT result) {
+  const auto mark = reinterpret_cast<WPARAM>(urlMark(origin));
+  PostMessageW(window_, signedOutMessage(), mark, 0);
+  for (HWND other : otherViewers(window_)) PostMessageW(other, signedOutMessage(), mark, 0);
+  PostMessageW(window_, kForgetDoneMessage, SUCCEEDED(result), 0);
+}
+
+void ViewerWindow::refreshHostName() {
+  for (const auto& host : loadHosts()) if (host.origin == address_.origin) hostName_ = hostLabel(host);
+  showCurrentDisplay();
+}
+
+// 로그인을 지우는 중이면 창만 숨기고 끝난 뒤에 닫는다. 먼저 닫으면 접속 코드가 든 쿠키가 남을 수 있다.
+void ViewerWindow::close() {
+  if (pendingForgets_ == 0) {
+    DestroyWindow(window_);
+    return;
+  }
+  isClosing_ = true;
+  ShowWindow(window_, SW_HIDE);
+  SetTimer(window_, kCloseTimer, kCloseTimeoutMs, nullptr);
 }
 
 void ViewerWindow::resizeWebView() {
@@ -491,8 +529,7 @@ void ViewerWindow::handlePageMessage(const std::wstring& message) {
   }
   if (message.starts_with(L"host\t")) {
     updateHosts([&](auto hosts) { return withHostName(std::move(hosts), address_.origin, message.substr(5), NameSource::Host); });
-    for (const auto& host : loadHosts()) if (host.origin == address_.origin) hostName_ = hostLabel(host);
-    showCurrentDisplay();
+    refreshHostName();
     return;
   }
   const auto parts = split(message, 3);
@@ -522,7 +559,7 @@ void ViewerWindow::handleCommand(int command) {
   case kShowHosts: showHosts(); break;
   case kReload: connect(address_); break;
   case kSignOut: signOut(); break;
-  case kExit: DestroyWindow(window_); break;
+  case kExit: close(); break;
   case kSendCtrlAltDel: sendCtrlAltDel(); break;
   case kMute: setMuted(!muted_); break;
   case kShowKeys: MessageBoxW(window_, text(Text::KeysBody), kTitle, MB_ICONINFORMATION); break;
@@ -534,6 +571,10 @@ void ViewerWindow::handleCommand(int command) {
 }
 
 LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
+  if (message == chosenAgainMessage()) {
+    if (!remoteVisible_ && !address_.origin.empty()) connect(address_);
+    return 0;
+  }
   if (message == signedOutMessage()) {
     if (!address_.origin.empty() && reinterpret_cast<HANDLE>(w) == urlMark(address_.origin)) connect(address_);
     return 0;
@@ -557,8 +598,19 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   case kWebViewFailedMessage:
     MessageBoxW(window_, text(Text::WebViewFailed), kTitle, MB_ICONERROR);
     return 0;
-  case kSignOutFailedMessage:
-    MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+  case kForgetDoneMessage:
+    --pendingForgets_;
+    if (!w) MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+    if (isClosing_ && pendingForgets_ == 0) DestroyWindow(window_);
+    return 0;
+  case WM_TIMER:
+    if (w != kCloseTimer) break;
+    KillTimer(window_, kCloseTimer);
+    MessageBoxW(nullptr, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+    DestroyWindow(window_);
+    return 0;
+  case WM_CLOSE:
+    close();
     return 0;
   case WM_COMMAND:
     handleCommand(LOWORD(w));
