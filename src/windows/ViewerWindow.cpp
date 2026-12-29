@@ -24,6 +24,8 @@ constexpr int kDefaultWidth = 1280, kDefaultHeight = 800;
 // 붙여넣기 키를 누른 뒤 화면이 클립보드를 요청할 때까지 허용하는 시간이다.
 constexpr ULONGLONG kPasteWindowMs = 1000;
 constexpr size_t kMaxDisplays = 16;
+constexpr size_t kMaxDisplayLabel = 128;
+constexpr wchar_t kDisplayProperty[] = L"TunnelDeskViewer.Display";
 
 // WebView2 콜백 안에서 대화 상자를 띄우면 메시지 처리가 겹치므로 뒤로 미룬다.
 constexpr UINT kLoadFailedMessage = WM_APP + 3;
@@ -34,6 +36,25 @@ constexpr UINT kSignOutFailedMessage = WM_APP + 6;
 ViewerWindow* activeWindow = nullptr; // WinEvent 콜백에는 사용자 데이터를 넘길 수 없다
 
 enum Command { kChangeAddress = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kShowKeys, kAbout, kMute, kFirstDisplay = 200 };
+
+// 로그인은 모든 창이 함께 쓰므로 한 창에서 로그아웃하면 나머지도 새로 고쳐야 연결이 끊긴다.
+UINT signedOutMessage() {
+  static const UINT message = RegisterWindowMessageW(L"TunnelDeskViewer.SignedOut");
+  return message;
+}
+
+std::vector<HWND> otherViewers(HWND self) {
+  std::vector<HWND> windows;
+  for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, kWindowClass, nullptr)) != nullptr;) {
+    if (window != self) windows.push_back(window);
+  }
+  return windows;
+}
+
+// 창끼리 어느 화면을 보는지 비교하는 값. 0은 화면을 모른다는 뜻이다.
+HANDLE displayMark(const std::wstring& url) {
+  return reinterpret_cast<HANDLE>(std::hash<std::wstring>{}(url) | 1);
+}
 
 std::wstring takeString(LPWSTR value) {
   std::wstring result = value ? value : L"";
@@ -237,7 +258,7 @@ void ViewerWindow::configureWebView() {
       const auto url = takeString(source);
       if (!isSameOrigin(url, address_.origin)) return S_OK;
       address_.url = reloadUrl(url, address_.origin);
-      updateTitle();
+      showCurrentDisplay();
       return S_OK;
     }).Get(), nullptr);
 
@@ -325,7 +346,8 @@ void ViewerWindow::connect(const Address& address) {
   address_ = address;
   saveAddress(address_.origin);
   setRemoteVisible(false);
-  if (webView_) webView_->Navigate(address_.url.c_str());
+  if (!webView_) return; // WebView가 준비되면 이 주소를 연다
+  webView_->Navigate(address_.url.c_str());
   address_.url = reloadUrl(address_.url, address_.origin); // 접속 코드가 든 주소는 한 번만 쓴다
 }
 
@@ -349,6 +371,9 @@ void ViewerWindow::signOut() {
     result = profile2->ClearBrowsingDataAll(Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
       [this](HRESULT cleared) -> HRESULT {
         PostMessageW(window_, SUCCEEDED(cleared) ? WM_COMMAND : kSignOutFailedMessage, kReload, 0);
+        if (SUCCEEDED(cleared)) {
+          for (HWND other : otherViewers(window_)) PostMessageW(other, signedOutMessage(), 0, 0);
+        }
         return S_OK;
       }).Get());
   }
@@ -371,18 +396,18 @@ void ViewerWindow::setDisplays(const std::vector<std::wstring>& idsAndLabels) {
   displays_.clear();
   for (size_t i = 0; i + 1 < idsAndLabels.size() && displays_.size() < kMaxDisplays; i += 2) {
     auto url = displayUrl(address_.origin, idsAndLabels[i]);
-    if (!url.empty()) displays_.push_back({std::move(url), idsAndLabels[i + 1]});
+    if (!url.empty()) displays_.push_back({std::move(url), idsAndLabels[i + 1].substr(0, kMaxDisplayLabel)});
   }
-  updateTitle();
+  showCurrentDisplay();
 }
 
 void ViewerWindow::fillDisplayMenu() {
   while (DeleteMenu(displayMenu_, 0, MF_BYPOSITION)) {}
+  menuDisplays_ = displays_;
   if (displays_.empty()) AppendMenuW(displayMenu_, MF_STRING | MF_GRAYED, 0, text(Text::MenuNoDisplays));
   for (size_t i = 0; i < displays_.size(); ++i) {
     std::wstring label;
     for (const wchar_t c : displays_[i].label) label.append(c == L'&' ? 2 : 1, c); // 메뉴는 &를 단축키 표시로 읽는다
-    // 같은 화면을 두 창에서 열면 접속 화면이 먼저 연 창을 끊는다.
     const UINT state = displays_[i].url == address_.url ? MF_GRAYED | MF_CHECKED : MF_ENABLED;
     AppendMenuW(displayMenu_, MF_STRING | state, kFirstDisplay + i, label.c_str());
   }
@@ -391,10 +416,18 @@ void ViewerWindow::fillDisplayMenu() {
 }
 
 void ViewerWindow::openDisplay(size_t index) {
-  if (index >= displays_.size()) return;
+  if (index >= menuDisplays_.size()) return;
+  const std::wstring& url = menuDisplays_[index].url;
+  // 같은 화면을 두 창에서 열면 접속 화면이 먼저 연 창을 끊으므로 이미 열린 창을 앞으로 가져온다.
+  for (HWND other : otherViewers(window_)) {
+    if (GetPropW(other, kDisplayProperty) != displayMark(url)) continue;
+    if (IsIconic(other)) ShowWindowAsync(other, SW_RESTORE);
+    SetForegroundWindow(other);
+    return;
+  }
   wchar_t program[MAX_PATH]{};
   const DWORD length = GetModuleFileNameW(nullptr, program, ARRAYSIZE(program));
-  std::wstring command = L"\"" + std::wstring(program) + L"\" \"" + displays_[index].url + L"\" " + kMutedOption;
+  std::wstring command = L"\"" + std::wstring(program) + L"\" \"" + url + L"\" " + kMutedOption;
   STARTUPINFOW startup{sizeof(startup)};
   PROCESS_INFORMATION process{};
   // 창마다 프로세스를 따로 두어 키보드 훅과 화면이 서로 영향을 주지 않게 한다. 로그인은 같은 폴더를 써서 함께 쓴다.
@@ -408,12 +441,13 @@ void ViewerWindow::openDisplay(size_t index) {
   CloseHandle(process.hProcess);
 }
 
-void ViewerWindow::updateTitle() {
+void ViewerWindow::showCurrentDisplay() {
   std::wstring title = kTitle;
   if (displays_.size() > 1) {
     for (const auto& display : displays_) if (display.url == address_.url) title = display.label + L" - " + kTitle;
   }
   SetWindowTextW(window_, title.c_str());
+  SetPropW(window_, kDisplayProperty, displayMark(address_.url));
 }
 
 void ViewerWindow::setRemoteVisible(bool visible) {
@@ -485,6 +519,10 @@ void ViewerWindow::handleCommand(int command) {
 }
 
 LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
+  if (message == signedOutMessage()) {
+    if (!address_.origin.empty()) connect(address_);
+    return 0;
+  }
   switch (message) {
   case KeyCapture::kForwardMessage:
     if (w & KeyCapture::kPasteBit) pasteAllowedUntil_ = GetTickCount64() + kPasteWindowMs;
@@ -542,6 +580,7 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   }
   case WM_DESTROY:
     WTSUnRegisterSessionNotification(window_);
+    RemovePropW(window_, kDisplayProperty);
     if (desktopHook_) UnhookWinEvent(desktopHook_);
     activeWindow = nullptr;
     setRemoteVisible(false);

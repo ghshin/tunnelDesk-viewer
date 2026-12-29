@@ -35,7 +35,7 @@ private:
   void setDisplays(const std::vector<std::wstring>& idsAndLabels);
   void fillDisplayMenu();
   void openDisplay(size_t index);
-  void updateTitle();
+  void showCurrentDisplay();
 
   void sendKey(const Forward& forward);
   void sendCtrlAltDel();
@@ -53,6 +53,7 @@ private:
 
   Address address_;
   std::vector<RemoteDisplay> displays_;
+  std::vector<RemoteDisplay> menuDisplays_; // 메뉴가 열린 사이 목록이 바뀌어도 보이는 것을 연다
   HMENU displayMenu_ = nullptr;
   bool muted_ = false;
   KeyCapture capture_;
