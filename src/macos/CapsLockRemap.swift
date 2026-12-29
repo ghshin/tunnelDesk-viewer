@@ -23,7 +23,7 @@ final class CapsLockRemap: @unchecked Sendable {
     private let log: (String) -> Void
     private let queue = DispatchQueue(label: "io.github.ghshin.tunneldesk-viewer.capslock", qos: .userInitiated)
     // Touched only on the queue.
-    private var helper: (process: Process, hold: FileHandle)?
+    private var helper: (process: Process, hold: FileHandle, exited: DispatchSemaphore)?
 
     init(tool: String = "/usr/bin/hidutil", log: @escaping (String) -> Void) {
         self.tool = tool
@@ -88,17 +88,28 @@ final class CapsLockRemap: @unchecked Sendable {
         process.standardInput = pipe
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let exited = Self.exitSignal(of: process)
         do { try process.run() } catch { return false }
-        helper = (process, pipe.fileHandleForWriting)
+        helper = (process, pipe.fileHandleForWriting, exited)
         return true
     }
 
     private func stop() {
-        guard let (process, hold) = helper else { return }
+        guard let (process, hold, exited) = helper else { return }
         helper = nil
         try? hold.close()
-        process.waitUntilExit()
+        exited.wait()
         log("Caps Lock mapping \(process.terminationStatus == 0 ? "restored" : "could not be restored")")
+    }
+
+    /// Signalled when the process ends. Call before `run()`.
+    ///
+    /// `waitUntilExit()` waits on the run loop of the calling thread. The queue may start a
+    /// process on one thread and wait for it on another, and then the wait never returns.
+    private static func exitSignal(of process: Process) -> DispatchSemaphore {
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        return exited
     }
 
     private func isRemapped(_ mappings: [[Pair]]) -> Bool {
@@ -132,9 +143,10 @@ final class CapsLockRemap: @unchecked Sendable {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        let exited = Self.exitSignal(of: process)
         do { try process.run() } catch { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        exited.wait()
         return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
     }
 
