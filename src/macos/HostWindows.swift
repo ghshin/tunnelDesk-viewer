@@ -12,7 +12,7 @@ protocol KeyDestination: AnyObject {
 
 extension KeyCapture: KeyDestination {}
 
-/// 접속 목록 창과 호스트마다 하나씩 여는 창을 관리하고, 키를 맨 앞 창의 호스트로만 보낸다.
+/// 접속 목록 창과 원격 모니터마다 하나씩 여는 창을 관리하고, 키를 맨 앞 창의 호스트로만 보낸다.
 ///
 /// Windows용은 창마다 프로세스를 따로 띄우지만 macOS에서는 키 가로채기가 앱에 하나뿐이라 한 앱이 모든 창을 맡는다.
 final class HostWindows: NSObject {
@@ -51,17 +51,48 @@ final class HostWindows: NSObject {
 
     func open(_ address: HostAddress) {
         store.markRecent(address.origin) // 직접 골랐을 때만 넣는다. 새로 고침은 지운 호스트를 되살리지 않는다
-        if let viewer = viewers.first(where: { $0.origin == address.origin }) {
-            viewer.show()
-            if address.hasPath || !viewer.isRemoteShowing { viewer.connect(address) }
-        } else {
-            let viewer = ViewerController(origin: address.origin, owner: self)
+        let viewer = show(address)
+        // 소리가 나던 창을 닫고 다시 골랐으면 이 창에서 소리가 나게 한다. 사용자가 직접 끈 창이 있으면 켜지 않는다.
+        if viewers.allSatisfy({ $0.origin != address.origin || $0.isMutedAsExtra }) { viewer.setMuted(false) }
+        showNames()
+        list.close()
+    }
+
+    func openDisplay(_ display: RemoteDisplay, of viewer: ViewerController) {
+        guard let address = HostAddress(display.url), address.origin == viewer.origin else { return }
+        // 아직 어느 모니터인지 정해지지 않은 창이면 그 창에서 연다. 새 창을 열면 두 창이 같은 모니터가 될 수 있다.
+        if viewer.isDisplayUnknown, window(showing: display.url) == nil { viewer.connect(address) } else { show(address) }
+        showNames()
+    }
+
+    /// 주소에 맞는 창을 앞으로 가져오거나 새로 연다.
+    @discardableResult
+    private func show(_ address: HostAddress) -> ViewerController {
+        let url = HostAddress.reloadURL(address.url, origin: address.origin)
+        let namesDisplay = url != address.origin + "/"
+        let sameHost = viewers.filter { $0.origin == address.origin }
+        let found = namesDisplay
+            ? window(showing: url) ?? sameHost.first { $0.isDisplayUnknown && !$0.isRemoteShowing }
+            : sameHost.first { $0 === active } ?? sameHost.first(where: \.isRemoteShowing) ?? sameHost.first
+        guard let viewer = found else {
+            // 같은 호스트의 창이 이미 있으면 소리가 겹쳐 나지 않게 끈 채 연다.
+            let viewer = ViewerController(origin: address.origin, isMutedAsExtra: !sameHost.isEmpty, owner: self)
             viewers.append(viewer)
             viewer.show()
             viewer.connect(address)
+            return viewer
         }
-        showNames()
-        list.close()
+        viewer.show()
+        let carriesPasscode = address.url != url
+        if carriesPasscode || (namesDisplay && viewer.url != url) { viewer.connect(address) } else if !viewer.isRemoteShowing { viewer.reload() }
+        return viewer
+    }
+
+    /// 같은 모니터를 두 창에서 열면 접속 화면이 먼저 연 창을 끊으므로 이미 열린 창을 찾는다.
+    /// 접속 화면에서 모니터를 바꾸면 끊긴 창과 나오는 창의 주소가 같을 수 있어, 나오는 창을 먼저 고른다.
+    private func window(showing url: String) -> ViewerController? {
+        let opened = viewers.filter { $0.url == url }
+        return opened.first(where: \.isRemoteShowing) ?? opened.first
     }
 
     func viewerClosed(_ viewer: ViewerController) {
@@ -79,7 +110,7 @@ final class HostWindows: NSObject {
     }
 
     func showNames() {
-        viewers.forEach { $0.window.title = store.label(of: $0.origin) }
+        viewers.forEach { $0.showTitle(host: store.label(of: $0.origin)) }
         list.refresh()
     }
 

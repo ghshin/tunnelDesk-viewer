@@ -94,6 +94,11 @@ bool viewerParseAddress(const char* text, char* url, char* origin) {
 }
 
 bool viewerIsSameOrigin(const char* url, const char* origin) { return viewer::isSameOrigin(widen(url), widen(origin)); }
+bool viewerDisplayUrl(const char* origin, const char* encodedId, char* url) {
+  const auto display = viewer::displayUrl(widen(origin), widen(encodedId));
+  return !display.empty() && narrow(display, url);
+}
+bool viewerReloadUrl(const char* current, const char* origin, char* url) { return narrow(viewer::reloadUrl(widen(current), widen(origin)), url); }
 
 wchar_t* viewerHostsClean(const wchar_t* hosts) { return writeHosts(readHosts(hosts)); }
 wchar_t* viewerHostsWithRecent(const wchar_t* hosts, const wchar_t* origin) { return writeHosts(viewer::withRecentHost(readHosts(hosts), origin)); }

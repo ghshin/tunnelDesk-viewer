@@ -48,6 +48,23 @@ final class HostWindowsTests: XCTestCase {
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
     }
 
+    private func volume(_ viewer: ViewerController) -> Double? {
+        var volume: Double?
+        viewer.webView.evaluateJavaScript("document.getElementById('screen').volume") { result, _ in volume = result as? Double }
+        wait("소리 크기를 읽는다") { volume != nil }
+        return volume
+    }
+
+    /// 첫 번째 호스트의 두 번째 모니터를 새 창으로 연다.
+    private func openSecondDisplay() -> (main: ViewerController, side: ViewerController) {
+        windows.open(first)
+        let main = windows.viewers[0]
+        wait("원격 모니터 목록을 받는다") { main.isRemoteShowing && main.displays.count == 2 && main.url.hasSuffix("/display/one") }
+        windows.openDisplay(main.displays[1], of: main)
+        wait("두 번째 모니터가 나온다") { self.windows.viewers.count == 2 && self.windows.viewers[1].isRemoteShowing }
+        return (main, windows.viewers[1])
+    }
+
     private func openBoth() {
         windows.open(first)
         windows.open(second)
@@ -74,7 +91,7 @@ final class HostWindowsTests: XCTestCase {
         windows.open(second)
         XCTAssertEqual(windows.viewers.map(\.origin), [first.origin, second.origin])
         wait("원격 화면이 나온다") { self.windows.viewers.allSatisfy(\.isRemoteShowing) }
-        wait("호스트가 알려 준 이름이 제목이 된다") { self.windows.viewers.allSatisfy { $0.window.title == "FAKE-PC" } }
+        wait("호스트가 알려 준 이름이 제목이 된다") { self.windows.viewers.allSatisfy { $0.window.title.hasPrefix("FAKE-PC") } }
         XCTAssertTrue(windows.viewers.allSatisfy(\.hostIsMac))
 
         let loads = server.pageLoads
@@ -149,7 +166,7 @@ final class HostWindowsTests: XCTestCase {
 
     func testRenamingInTheListChangesTheWindowTitle() throws {
         windows.open(first)
-        wait("호스트가 알려 준 이름이 나온다") { self.windows.viewers[0].window.title == "FAKE-PC" }
+        wait("호스트가 알려 준 이름이 나온다") { self.windows.viewers[0].window.title.hasPrefix("FAKE-PC") }
         windows.showList()
         let table = try XCTUnwrap(descendants(of: windows.list.window.contentView!).compactMap { $0 as? NSTableView }.first)
         table.editColumn(0, row: 0, with: nil, select: true)
@@ -157,7 +174,7 @@ final class HostWindowsTests: XCTestCase {
         editor.insertText("회사 PC", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         XCTAssertEqual(store.hosts.first?.name, "회사 PC")
-        XCTAssertEqual(windows.viewers[0].window.title, "회사 PC")
+        XCTAssertTrue(windows.viewers[0].window.title.hasPrefix("회사 PC"))
         XCTAssertTrue(windows.list.window.isVisible, "이름을 고치는 Enter는 연결하지 않는다")
 
         table.editColumn(0, row: 0, with: nil, select: true)
@@ -236,6 +253,139 @@ final class HostWindowsTests: XCTestCase {
         XCTAssertEqual(store.hosts, [SavedHost(origin: first.origin, name: "회사 PC"), SavedHost(origin: second.origin, name: "SECOND")])
     }
 
+    func testAnotherDisplayOpensInItsOwnMutedWindow() {
+        let (main, side) = openSecondDisplay()
+        XCTAssertEqual(side.origin, main.origin)
+        XCTAssertEqual(side.url, first.origin + "/display/%5C%5C.%5CDISPLAY2")
+        XCTAssertEqual(store.hosts.map(\.origin), [first.origin])
+        wait("제목으로 모니터를 구분한다") {
+            main.window.title == "FAKE-PC - Main (1920×1080)" && side.window.title == "FAKE-PC - Side (1280×720)"
+        }
+        wait("새 창의 소리는 끈 채 시작한다") { self.volume(side) == 0 }
+        XCTAssertEqual(volume(main), 1)
+        side.setMuted(false)
+        wait("창마다 소리를 켤 수 있다") { self.volume(side) == 1 }
+
+        let loads = server.pageLoads
+        windows.openDisplay(side.displays[0], of: side)
+        windows.open(first)
+        XCTAssertEqual(windows.viewers.count, 2, "열려 있는 모니터는 그 창을 앞으로 가져온다")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(server.pageLoads, loads)
+    }
+
+    func testReloadingKeepsTheDisplayAndTheSound() {
+        let (_, side) = openSecondDisplay()
+        let loads = server.pageLoads
+        side.reload()
+        wait("보던 모니터를 다시 연다") { self.server.pageLoads == loads + 1 && side.isRemoteShowing }
+        XCTAssertEqual(server.paths.last, "/display/%5C%5C.%5CDISPLAY2")
+        wait("소리는 꺼진 채로 둔다") { self.volume(side) == 0 }
+    }
+
+    func testSwitchingBetweenDisplaysOfOneHostReleasesKeysToo() {
+        let (main, side) = openSecondDisplay()
+        focus(main.window)
+        capture.released.removeAll()
+        focus(side.window)
+        XCTAssertEqual(capture.released.count, 1)
+        XCTAssertTrue(windows.active === side)
+    }
+
+    func testSigningOutReloadsEveryDisplayOfThatHost() {
+        _ = openSecondDisplay()
+        let loads = server.pageLoads
+        windows.forgetLogin(of: first.origin)
+        wait("두 창을 모두 다시 연다") { self.server.pageLoads == loads + 2 }
+        XCTAssertEqual(Set(server.paths.suffix(2)), ["/display/one", "/display/%5C%5C.%5CDISPLAY2"])
+    }
+
+    func testChoosingADisplayNeverCutsTheWindowThatShowsIt() {
+        let (main, side) = openSecondDisplay()
+        // 접속 화면 안에서 모니터를 바꾸면 먼저 보던 창은 연결 안내로 바뀌고 주소만 같게 남는다.
+        main.webView.evaluateJavaScript("document.getElementById('connection').hidden = false")
+        side.webView.evaluateJavaScript("history.pushState(null, '', '/display/one')")
+        wait("주소가 같아진다") { !main.isRemoteShowing && side.url == main.url }
+        let loads = server.pageLoads
+        windows.openDisplay(side.displays[0], of: side)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(server.pageLoads, loads)
+        XCTAssertEqual(windows.viewers.count, 2)
+    }
+
+    func testAnAddressOfAnOpenDisplayDoesNotMoveTheOtherWindow() {
+        let (main, side) = openSecondDisplay()
+        focus(main.window)
+        let loads = server.pageLoads
+        windows.open(HostAddress(side.url)!)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(server.pageLoads, loads)
+        XCTAssertTrue(main.url.hasSuffix("/display/one"))
+        XCTAssertEqual(windows.viewers.count, 2)
+    }
+
+    func testChoosingTheHostAgainRestoresTheSoundOfAClosedWindow() {
+        let (main, side) = openSecondDisplay()
+        windows.open(first)
+        XCTAssertTrue(side.isMuted, "소리 나는 창이 있으면 그대로 둔다")
+        main.window.close()
+        windows.open(first)
+        XCTAssertFalse(side.isMuted)
+        side.setMuted(true)
+        windows.open(first)
+        XCTAssertTrue(side.isMuted, "사용자가 끈 소리는 켜지 않는다")
+    }
+
+    func testAWindowWithoutADisplayTakesTheChosenOneUnlessItIsOpen() {
+        let (main, side) = openSecondDisplay()
+        side.webView.evaluateJavaScript("history.replaceState(null, '', '/')")
+        wait("어느 모니터인지 모르는 상태가 된다") { side.isDisplayUnknown }
+        let loads = server.pageLoads
+        windows.openDisplay(side.displays[0], of: side)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(server.pageLoads, loads, "이미 열린 모니터는 그 창을 쓴다")
+        XCTAssertTrue(main.isRemoteShowing && side.isDisplayUnknown)
+        windows.openDisplay(side.displays[1], of: side)
+        wait("새 창 대신 이 창에서 연다") { side.url.hasSuffix("DISPLAY2") && side.isRemoteShowing }
+        XCTAssertEqual(windows.viewers.count, 2)
+    }
+
+    func testChoosingTheHostPrefersTheWindowThatShowsIt() {
+        let (main, side) = openSecondDisplay()
+        windows.open(second)
+        wait("다른 호스트가 앞에 있다") { self.windows.viewers[2].isRemoteShowing }
+        focus(windows.viewers[2].window)
+        main.webView.evaluateJavaScript("document.getElementById('connection').hidden = false")
+        wait("첫 창이 끊긴다") { !main.isRemoteShowing }
+        let loads = server.pageLoads
+        windows.open(first)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(server.pageLoads, loads)
+        XCTAssertTrue(side.isRemoteShowing)
+    }
+
+    func testAPasscodeInADisplayAddressIsUsed() {
+        windows.open(first)
+        wait("원격 화면이 나온다") { self.windows.viewers[0].isRemoteShowing }
+        windows.open(HostAddress(first.origin + "/display/two?token=A3K9M7")!)
+        wait("접속 코드가 든 주소로 연다") { self.server.paths.contains("/display/two?token=A3K9M7") }
+        XCTAssertEqual(windows.viewers[1].url, first.origin + "/display/two")
+        XCTAssertFalse(windows.viewers[1].window.title.contains("A3K9M7"))
+    }
+
+    func testRemoteDisplaysAreCheckedBeforeUse() {
+        let origin = first.origin
+        XCTAssertEqual(RemoteDisplay.list([], origin: origin), [])
+        XCTAssertEqual(RemoteDisplay.list(["1"], origin: origin), [])
+        XCTAssertEqual(RemoteDisplay.list(["../x", "나쁜 번호", "한글", "나쁜 번호", "1", "가\n나\u{7}", "2"], origin: origin),
+                       [RemoteDisplay(url: origin + "/display/1", label: "가나")])
+        let many = (0..<40).flatMap { ["\($0)", "e" + String(repeating: "\u{301}", count: 5000)] }
+        let list = RemoteDisplay.list(many, origin: origin)
+        XCTAssertEqual(list.count, 16)
+        XCTAssertEqual(list[0].label.unicodeScalars.count, 128)
+        XCTAssertEqual(HostAddress.reloadURL(origin + "/t/A3K9M7", origin: origin), origin + "/")
+    }
+
     private func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 }
 
@@ -258,17 +408,23 @@ private final class FakeHost {
     private var requests: [(path: String, host: String, hasCookie: Bool)] = []
     var port: UInt16 { listener.port!.rawValue }
     private var pages: [(path: String, host: String, hasCookie: Bool)] {
-        lock.withLock { requests.filter { $0.path == "/" || $0.path.hasPrefix("/t/") } }
+        lock.withLock { requests.filter { $0.path == "/" || $0.path.hasPrefix("/t/") || $0.path.hasPrefix("/display/") } }
     }
     var paths: [String] { pages.map(\.path) }
     var pageLoads: Int { pages.count }
     var lastPageHost: String { pages.last?.host ?? "" }
     var lastPageHadCookie: Bool { pages.last?.hasCookie ?? false }
 
-    private static let page = """
-    <!doctype html><div id="viewer">remote</div><div id="connection" hidden></div>
-    <script>window.__trInitialStatus = { platform: 'macos', name: 'FAKE-PC', displays: [] };</script>
-    """
+    private static let page = #"""
+    <!doctype html><div id="viewer">remote</div><div id="connection" hidden></div><video id="screen"></video>
+    <script>
+      if (location.pathname === '/') history.replaceState(null, '', '/display/one');
+      window.__trInitialStatus = { platform: 'macos', name: 'FAKE-PC', displays: [
+        { id: 'one', name: 'Main', width: 1920, height: 1080 },
+        { id: '\\\\.\\DISPLAY2', name: 'Side', width: 1280, height: 720 },
+      ] };
+    </script>
+    """#
 
     init() throws {
         listener = try NWListener(using: .tcp)
