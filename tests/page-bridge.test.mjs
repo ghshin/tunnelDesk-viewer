@@ -156,3 +156,13 @@ test('앱이 물으면 화면 목록도 다시 알린다', () => {
   page.receive('state?');
   assert.equal(page.sent.filter((text) => text === displaysMessage).length, 2);
 });
+
+test('호스트의 이름을 앱에 한 번 알리고, 앱이 물으면 다시 알린다', () => {
+  const page = openPage({ initialStatus: { platform: 'windows', name: 'Office\tPC' } });
+  const messages = () => page.sent.filter((text) => text.startsWith('host\t'));
+  assert.deepEqual(messages(), ['host\tOffice PC']);
+  page.window.__trInitialStatus = { platform: 'windows', name: 'Office\tPC' };
+  assert.equal(messages().length, 1);
+  page.receive('state?');
+  assert.equal(messages().length, 2);
+});

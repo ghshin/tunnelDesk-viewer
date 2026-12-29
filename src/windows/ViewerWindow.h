@@ -28,7 +28,10 @@ private:
   HRESULT attachWebView(ICoreWebView2Controller* controller);
   void configureWebView();
   void connect(const Address& address);
-  void askAddress();
+  void showHosts();
+  void openHost(const Address& address);
+  void launchViewer(const std::wstring& url, bool muted);
+  void forgetLogin(const std::wstring& origin);
   void signOut();
   void resizeWebView();
   void setMuted(bool muted);
@@ -56,6 +59,8 @@ private:
   std::vector<RemoteDisplay> menuDisplays_; // 메뉴가 열린 사이 목록이 바뀌어도 보이는 것을 연다
   HMENU displayMenu_ = nullptr;
   bool muted_ = false;
+  bool isChoosingHost_ = false;
+  std::wstring hostName_;
   KeyCapture capture_;
   bool remoteVisible_ = false;
   bool isAskingRetry_ = false;

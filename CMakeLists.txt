@@ -8,7 +8,7 @@ add_compile_options(/utf-8 /W4 /WX /EHsc)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX)
 
 # 운영체제와 상관없는 규칙. 다른 운영체제에서도 함께 쓴다.
-add_library(core STATIC src/core/Address.cpp src/core/KeyRouter.cpp src/core/ViewerCore.cpp)
+add_library(core STATIC src/core/Address.cpp src/core/HostList.cpp src/core/KeyRouter.cpp src/core/ViewerCore.cpp)
 target_include_directories(core PUBLIC src/core)
 
 if(NOT WIN32)
@@ -27,10 +27,10 @@ file(READ src/core/page-bridge.js PAGE_BRIDGE_SOURCE)
 configure_file(cmake/PageBridge.h.in generated/PageBridge.h @ONLY)
 
 add_executable(TunnelDeskViewer WIN32
-  src/windows/main.cpp src/windows/Clipboard.cpp src/windows/KeyCapture.cpp src/windows/ViewerWindow.cpp
+  src/windows/main.cpp src/windows/Clipboard.cpp src/windows/HostListDialog.cpp src/windows/HostStore.cpp src/windows/KeyCapture.cpp src/windows/ViewerWindow.cpp
   src/windows/WindowsKeys.cpp src/windows/app.rc src/windows/app.manifest)
 target_include_directories(TunnelDeskViewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(TunnelDeskViewer PRIVATE VIEWER_VERSION=L"${PROJECT_VERSION}")
-target_link_libraries(TunnelDeskViewer PRIVATE core webview2 user32 gdi32 shell32 shlwapi ole32 advapi32 wtsapi32 version)
+target_link_libraries(TunnelDeskViewer PRIVATE core webview2 user32 gdi32 shell32 shlwapi ole32 advapi32 wtsapi32 version comctl32)
 # 리소스 컴파일러는 아이콘 파일의 변경을 추적하지 않는다.
 set_source_files_properties(src/windows/app.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico")

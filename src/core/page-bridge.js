@@ -1,6 +1,6 @@
 // 호스트의 접속 화면에 넣는 스크립트. 앱과 탭으로 나눈 문자열을 주고받는다.
 // 앱 -> 화면: state? / key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
-// 화면 -> 앱: state, remote|local, platform / write, id, text / read, id / displays, (주소용 번호, 이름)...
+// 화면 -> 앱: state, remote|local, platform / write, id, text / read, id / displays, (주소용 번호, 이름)... / host, 이름
 (() => {
   // Windows의 WebView2와 macOS의 WKWebView는 메시지를 주고받는 방법만 다르다.
   const webkit = window.webkit?.messageHandlers?.viewer;
@@ -14,7 +14,7 @@
 
   let platform = '';
   let lastState = '';
-  let displays = '';
+  const reported = new Map(); // 바뀌었을 때만 알리는 것
   let heldModifiers = 0;
   let nextRequest = 1;
   const pending = new Map();
@@ -33,23 +33,30 @@
     app.postMessage(state);
   }
 
+  const oneLine = (text) => String(text).replace(/[\t\r\n]/g, ' ');
+
+  function report(kind, ...fields) {
+    const message = [kind, ...fields].join('\t');
+    if (reported.get(kind) === message) return;
+    reported.set(kind, message);
+    app.postMessage(message);
+  }
+
   function displayLabel({ id, name, width, height, pixelWidth, pixelHeight }) {
-    const shortName = String(name || id).replace(/^\\\\\.\\/, '').replace(/[\t\r\n]/g, ' ');
+    const shortName = oneLine(name || id).replace(/^\\\\\.\\/, '');
     return `${shortName} (${pixelWidth || width}×${pixelHeight || height})`;
   }
 
   function setDisplays(list) {
     if (!Array.isArray(list)) return;
-    const message = ['displays', ...list.flatMap((display) => [encodeURIComponent(display.id), displayLabel(display)])].join('\t');
-    if (message === displays) return;
-    displays = message;
-    app.postMessage(message);
+    report('displays', ...list.flatMap((display) => [encodeURIComponent(display.id), displayLabel(display)]));
   }
 
   function setStatus(status) {
     if (!status?.platform) return;
     platform = status.platform === 'macos' ? 'mac' : 'windows';
     reportState();
+    if (status.name) report('host', oneLine(status.name));
     setDisplays(status.displays);
   }
 
@@ -84,7 +91,7 @@
     if (kind === 'state?') {
       lastState = '';
       reportState();
-      if (displays) app.postMessage(displays);
+      for (const message of reported.values()) app.postMessage(message);
     } else if (kind === 'key') {
       dispatchKey(first, second, Number(rest[0]), rest[1] === '1');
     } else if (kind === 'clipboard') {
