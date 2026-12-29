@@ -1,4 +1,5 @@
 #include "HostStore.h"
+#include "TestRegistry.h"
 #include <cstdio>
 #include <windows.h>
 
@@ -14,7 +15,6 @@ using namespace viewer;
 
 namespace {
 
-constexpr wchar_t kTestKey[] = L"Software\\TunnelDeskViewerTest";
 constexpr wchar_t kViewerKey[] = L"Software\\TunnelDeskViewer";
 const std::wstring kOffice = L"http://10.0.0.2:7445", kHome = L"http://10.0.0.3:7445";
 
@@ -47,21 +47,8 @@ int run() {
 } // namespace
 
 int main() {
-  // 실제 접속 목록을 건드리지 않게 이 프로세스의 HKCU를 임시 키로 바꾼다. 바꾸지 못하면 시험하지 않는다.
-  HKEY test = nullptr;
-  RegDeleteTreeW(HKEY_CURRENT_USER, kTestKey);
-  if (RegCreateKeyExW(HKEY_CURRENT_USER, kTestKey, 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &test, nullptr) != ERROR_SUCCESS) return 1;
-  // 임시 키 아래에는 임시 키만 만들 수 있다.
-  HKEY viewer = nullptr;
-  int result = 1;
-  if (RegCreateKeyExW(test, kViewerKey, 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &viewer, nullptr) == ERROR_SUCCESS &&
-      RegOverridePredefKey(HKEY_CURRENT_USER, test) == ERROR_SUCCESS) {
-    result = run();
-    RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
-  }
-  if (viewer) RegCloseKey(viewer);
-  RegCloseKey(test);
-  RegDeleteTreeW(HKEY_CURRENT_USER, kTestKey);
-  if (result == 0) std::puts("test_host_store: ALL PASSED");
-  return result;
+  const TestRegistry registry;
+  if (!registry.isReady() || run() != 0) return 1;
+  std::puts("test_host_store: ALL PASSED");
+  return 0;
 }

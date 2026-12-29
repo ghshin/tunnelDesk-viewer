@@ -181,11 +181,13 @@ INT_PTR CALLBACK listDialog(HWND dialog, UINT message, WPARAM w, LPARAM l) {
     handleNotice(dialog, *state, *reinterpret_cast<const NMHDR*>(l));
     return FALSE; // 이름은 rename이 직접 적으므로 목록이 바꾸지 않게 한다
   }
-  if (message != WM_COMMAND) return FALSE;
+  // 이름 입력칸은 번호가 IDOK와 같고 글자가 바뀔 때마다 알림을 보낸다. 버튼과 Enter, Esc만 받는다.
+  if (message != WM_COMMAND || HIWORD(w) != BN_CLICKED) return FALSE;
   const int command = LOWORD(w);
   // 이름을 고치는 중의 Enter와 Esc는 창이 아니라 이름 입력을 끝낸다.
-  if ((command == IDOK || command == IDCANCEL) && ListView_GetEditControl(listOf(dialog))) {
-    if (command == IDCANCEL) ListView_CancelEditLabel(listOf(dialog));
+  HWND edit = ListView_GetEditControl(listOf(dialog));
+  if (edit && (command == IDOK || command == IDCANCEL)) {
+    if (command == IDCANCEL) SendMessageW(edit, WM_KEYDOWN, VK_ESCAPE, 0); // ListView_CancelEditLabel은 고친 이름을 저장한다
     else SetFocus(listOf(dialog)); // 입력칸이 포커스를 잃으면 고친 이름이 저장된다
     return TRUE;
   }

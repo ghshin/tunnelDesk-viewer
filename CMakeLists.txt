@@ -24,6 +24,13 @@ add_executable(test_host_store tests/test_host_store.cpp src/windows/HostStore.c
 target_include_directories(test_host_store PRIVATE src/windows)
 target_link_libraries(test_host_store PRIVATE core advapi32)
 add_test(NAME test_host_store COMMAND test_host_store)
+add_executable(test_host_dialog tests/test_host_dialog.cpp src/windows/HostListDialog.cpp src/windows/HostStore.cpp src/windows/app.rc src/windows/app.manifest)
+target_include_directories(test_host_dialog PRIVATE src/windows)
+target_link_libraries(test_host_dialog PRIVATE core advapi32 user32 comctl32)
+add_test(NAME test_host_dialog COMMAND test_host_dialog)
+target_compile_definitions(test_host_store PRIVATE TEST_REGISTRY_NAME=L"TunnelDeskViewerTestStore")
+target_compile_definitions(test_host_dialog PRIVATE TEST_REGISTRY_NAME=L"TunnelDeskViewerTestDialog")
+set_tests_properties(test_host_dialog PROPERTIES TIMEOUT 30)
 
 include(cmake/WebView2.cmake)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core/page-bridge.js)
