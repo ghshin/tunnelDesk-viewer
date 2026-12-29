@@ -37,7 +37,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core/page-bri
 file(READ src/core/page-bridge.js PAGE_BRIDGE_SOURCE)
 configure_file(cmake/PageBridge.h.in generated/PageBridge.h @ONLY)
 
-add_executable(TunnelDeskViewer WIN32
+configure_file(src/windows/version.rc.in generated/version.rc @ONLY)
+add_executable(TunnelDeskViewer WIN32 "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc"
   src/windows/main.cpp src/windows/Clipboard.cpp src/windows/HostListDialog.cpp src/windows/HostStore.cpp src/windows/KeyCapture.cpp src/windows/ViewerWindow.cpp
   src/windows/WindowsKeys.cpp src/windows/app.rc src/windows/app.manifest)
 target_include_directories(TunnelDeskViewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

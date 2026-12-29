@@ -5,7 +5,11 @@
 [TunnelDesk](https://github.com/ghshin/tunnelDesk) 호스트에 접속해 **`Alt+Tab`, `Win` 같은 시스템 단축키까지 원격으로 보내는** 앱입니다. Windows용은 동작을 확인했고, macOS용은 개발 중이며, Linux는 구조만 준비했습니다. 화면, 소리, 파일 전송은 호스트의 웹 접속 화면을 그대로 씁니다.
 
 > [!IMPORTANT]
-> 개발 중이며 배포 파일은 없습니다. TailRemote, WireGuard 프로젝트와 관련이 없습니다.
+> TailRemote, WireGuard 프로젝트와 관련이 없습니다.
+
+## 설치 (Windows 11 x64)
+
+[Releases](https://github.com/ghshin/tunnelDesk-viewer/releases)에서 압축 파일을 받아 원하는 폴더에 풀고 `TunnelDeskViewer.exe`를 실행합니다. 설치 과정은 없습니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 나올 수 있으며, 이때 `추가 정보` → `실행`을 누릅니다. macOS용 배포 파일은 없으므로 직접 빌드합니다.
 
 ## 사용법
 
@@ -34,7 +38,7 @@ ctest --test-dir build -C Release --output-on-failure
 node --test tests/*.test.mjs
 ```
 
-`build\Release\TunnelDeskViewer.exe`가 만들어집니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
+`build\Release\TunnelDeskViewer.exe`가 만들어집니다. 배포용 압축 파일은 `pwsh scripts/package-windows.ps1`로 만듭니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
 
 **macOS:** macOS 13 이상과 Xcode Command Line Tools가 필요합니다. `--tests`를 붙이려면 전체 Xcode가 필요합니다.
 
@@ -57,4 +61,4 @@ open ~/Applications/TunnelDesk\ Viewer.app
 
 ## 라이선스
 
-[AGPL-3.0](LICENSE). macOS의 키 가로채기, `Caps Lock` 처리, 화면 멈춤 방지는 [cokactail-viewer](https://github.com/kstost/cokactail-viewer)(AGPL-3.0)의 코드를 고쳐 썼고, 해당 파일에 출처를 적었습니다.
+[AGPL-3.0](LICENSE). macOS의 키 가로채기, `Caps Lock` 처리, 화면 멈춤 방지는 [cokactail-viewer](https://github.com/kstost/cokactail-viewer)(AGPL-3.0)의 코드를 고쳐 썼고, 해당 파일에 출처를 적었습니다. 외부 구성 요소는 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 있습니다.
