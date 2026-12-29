@@ -15,15 +15,44 @@ struct HostAddress {
         self.origin = String(cString: origin)
     }
 
-    /// QR 주소처럼 접속 코드가 들어 있을 수 있는 주소.
-    var hasPath: Bool { url != origin + "/" }
+    /// 다시 열 주소. 보던 원격 모니터만 남기고 접속 코드는 버린다.
+    static func reloadURL(_ current: String, origin: String) -> String {
+        var url = [CChar](repeating: 0, count: Int(VIEWER_MAX_ADDRESS))
+        return viewerReloadUrl(current, origin, &url) ? String(cString: url) : origin + "/"
+    }
 }
 
-/// 창 하나와 그 창이 보는 호스트 하나. 여러 창 사이의 일은 HostWindows가 맡는다.
+struct RemoteDisplay: Equatable {
+    let url: String
+    let label: String
+
+    private static let maxCount = 16
+    private static let maxLabel = 128
+
+    /// 접속 화면이 보낸 (번호, 이름)의 나열. 믿을 수 없는 값이라 형식이 다른 번호는 버린다.
+    static func list(_ fields: [String], origin: String) -> [RemoteDisplay] {
+        stride(from: 0, to: min(fields.count, 2 * maxCount) - 1, by: 2).compactMap { i in
+            var url = [CChar](repeating: 0, count: Int(VIEWER_MAX_ADDRESS))
+            guard viewerDisplayUrl(origin, fields[i], &url) else { return nil }
+            let label = fields[i + 1].unicodeScalars.filter { $0.properties.generalCategory != .control }.prefix(maxLabel)
+            return RemoteDisplay(url: String(cString: url), label: String(String.UnicodeScalarView(label)))
+        }
+    }
+}
+
+/// 창 하나와 그 창이 보는 원격 모니터 하나. 여러 창 사이의 일은 HostWindows가 맡는다.
 final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSWindowDelegate, WKScriptMessageHandler {
     let window: NSWindow
     let webView: WKWebView
     let origin: String
+    /// 이 창이 보는 원격 모니터의 주소. 접속 코드는 들어 있지 않다.
+    private(set) var url: String
+    private(set) var displays: [RemoteDisplay] = []
+    private(set) var isMuted: Bool
+    /// 같은 호스트의 두 번째 창이라 소리를 끈 채 열었고, 그 뒤로 소리를 바꾼 적이 없다.
+    private(set) var isMutedAsExtra: Bool
+    var isDisplayUnknown: Bool { url == origin + "/" }
+    private var urlObservation: NSKeyValueObservation?
     private(set) var isRemoteShowing = false
     private(set) var hostIsMac = false
     private weak var owner: HostWindows?
@@ -37,8 +66,11 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     private static let crashWindow: TimeInterval = 15
     private static let maxClipboardBytes = 16 * 1024 * 1024
 
-    init(origin: String, owner: HostWindows) {
+    init(origin: String, isMutedAsExtra: Bool, owner: HostWindows) {
         self.origin = origin
+        self.isMutedAsExtra = isMutedAsExtra
+        isMuted = isMutedAsExtra
+        url = origin + "/"
         self.owner = owner
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = owner.dataStore
@@ -60,6 +92,12 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsMagnification = false
+        // 접속 화면에서 모니터를 바꾸면 주소만 바뀐다. 새로 고쳐도 보던 모니터가 나오게 기억한다.
+        urlObservation = webView.observe(\.url) { [weak self] webView, _ in
+            guard let self, let current = webView.url?.absoluteString, viewerIsSameOrigin(current, self.origin) else { return }
+            self.url = HostAddress.reloadURL(current, origin: self.origin)
+            self.owner?.showNames()
+        }
 
         window.contentView = webView
         window.delegate = self
@@ -108,12 +146,27 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         guard address.origin == origin, let url = URL(string: address.url) else { return }
         loadFailure = nil
         if let sheet = retryAlert?.window { sheet.sheetParent?.endSheet(sheet) } // 목록에서 다시 골랐다
+        self.url = HostAddress.reloadURL(address.url, origin: origin)
+        displays = [] // 새 화면이 다시 알려 준다. 로그아웃한 뒤 예전 목록이 메뉴에 남지 않게 한다
         setRemoteShowing(false)
         webView.load(URLRequest(url: url))
         window.makeFirstResponder(webView)
     }
 
-    func reload() { HostAddress(origin).map(connect) }
+    func reload() { HostAddress(url).map(connect) }
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
+        isMutedAsExtra = false
+        postMute()
+    }
+
+    private func postMute() { post("mute\t\(isMuted ? 1 : 0)") }
+
+    func showTitle(host: String) {
+        let display = displays.count > 1 ? displays.first { $0.url == url }?.label : nil
+        window.title = [host, display].compactMap { $0 }.joined(separator: " - ")
+    }
 
     func confirmSignOut() -> Bool {
         let alert = NSAlert()
@@ -171,7 +224,11 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         switch (parts[0], parts.count) {
         case ("state", 3):
             hostIsMac = parts[2] == "mac"
+            postMute() // 새로 연 화면은 소리가 켜져 있다
             setRemoteShowing(parts[1] == "remote")
+        case ("displays", _):
+            displays = RemoteDisplay.list(text.split(separator: "\t", omittingEmptySubsequences: false).dropFirst().map(String.init), origin: origin)
+            owner?.showNames()
         case ("host", 2...):
             owner?.viewer(self, learnedName: parts.dropFirst().joined(separator: " "))
         case ("write", 3):

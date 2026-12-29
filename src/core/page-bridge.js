@@ -1,5 +1,5 @@
 // 호스트의 접속 화면에 넣는 스크립트. 앱과 탭으로 나눈 문자열을 주고받는다.
-// 앱 -> 화면: state? / key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
+// 앱 -> 화면: state? / mute, 0|1 / key, down|up, code, modifiers, repeat / clipboard, id, ok|denied, text
 // 화면 -> 앱: state, remote|local, platform / write, id, text / read, id / displays, (주소용 번호, 이름)... / host, 이름
 (() => {
   // Windows의 WebView2와 macOS의 WKWebView는 메시지를 주고받는 방법만 다르다.
@@ -16,6 +16,7 @@
   let lastState = '';
   const reported = new Map(); // 바뀌었을 때만 알리는 것
   let heldModifiers = 0;
+  let isMuted = false;
   let nextRequest = 1;
   const pending = new Map();
 
@@ -60,6 +61,12 @@
     setDisplays(status.displays);
   }
 
+  // WKWebView에는 창의 소리를 끄는 기능이 없다. 접속 화면은 muted만 쓰므로 volume을 바꾸면 그 설정과 부딪히지 않는다.
+  function applyMute() {
+    const screen = document.getElementById('screen');
+    if (screen) screen.volume = isMuted ? 0 : 1;
+  }
+
   function dispatchKey(type, code, modifiers, repeat) {
     heldModifiers = modifiers;
     const stage = document.getElementById('stage');
@@ -92,6 +99,9 @@
       lastState = '';
       reportState();
       for (const message of reported.values()) app.postMessage(message);
+    } else if (kind === 'mute') {
+      isMuted = first === '1';
+      applyMute();
     } else if (kind === 'key') {
       dispatchKey(first, second, Number(rest[0]), rest[1] === '1');
     } else if (kind === 'clipboard') {
@@ -144,6 +154,7 @@
   window.addEventListener('blur', () => { heldModifiers = 0; });
 
   document.addEventListener('DOMContentLoaded', () => {
+    if (isMuted) applyMute(); // 영상 칸이 생기기 전에 받은 명령
     reportState();
     new MutationObserver(reportState).observe(document.documentElement, {
       subtree: true, attributes: true, attributeFilter: ['hidden'],

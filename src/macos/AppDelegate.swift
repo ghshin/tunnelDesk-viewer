@@ -1,7 +1,7 @@
 // 권한 안내와 종료 처리의 일부는 cokactail-viewer(https://github.com/kstost/cokactail-viewer, AGPL-3.0)를 고쳐 썼다.
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private let windows = HostWindows()
     private var healthTimer: Timer?
     private var signalSources: [DispatchSourceSignal] = []
@@ -110,10 +110,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action == #selector(showHosts) || windows.focused != nil }
 
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let viewer = windows.focused
+        for display in viewer?.displays ?? [] {
+            let isCurrent = display.url == viewer?.url
+            let item = NSMenuItem(title: display.label, action: isCurrent ? nil : #selector(openDisplay), keyEquivalent: "")
+            item.target = self
+            item.state = isCurrent ? .on : .off
+            item.representedObject = display
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty { menu.addItem(NSMenuItem(title: Strings.noDisplays, action: nil, keyEquivalent: "")) }
+        menu.addItem(.separator())
+        let mute = NSMenuItem(title: Strings.muteWindow, action: #selector(toggleMute), keyEquivalent: "")
+        mute.target = self
+        mute.state = viewer?.isMuted == true ? .on : .off
+        menu.addItem(mute)
+    }
+
+    @objc private func openDisplay(_ item: NSMenuItem) {
+        guard let viewer = windows.focused, let display = item.representedObject as? RemoteDisplay else { return }
+        windows.openDisplay(display, of: viewer)
+    }
+    @objc private func toggleMute() { windows.focused.map { $0.setMuted(!$0.isMuted) } }
+
     private func buildMenu() {
         let menu = NSMenu()
-        func add(_ title: String, _ items: [NSMenuItem]) {
+        func add(_ title: String, _ items: [NSMenuItem], delegate: NSMenuDelegate? = nil) {
             let submenu = NSMenu(title: title)
+            submenu.delegate = delegate
             items.forEach(submenu.addItem)
             let item = NSMenuItem()
             item.submenu = submenu
@@ -141,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .separator(),
             item("Ctrl+Alt+Del 보내기", "Send Ctrl+Alt+Del", #selector(sendCtrlAltDel), target: self),
         ])
+        add(Strings.displays, [], delegate: self) // 열 때마다 menuNeedsUpdate가 채운다
         // 주소와 접속 코드 입력칸에서 붙여넣기가 되려면 필요하다.
         add(Strings.pick("편집", "Edit"), [
             item("오려두기", "Cut", #selector(NSText.cut(_:)), "x"),

@@ -49,6 +49,9 @@ const char* viewerKeyCodeName(uint16_t code);
 // url과 origin은 각각 VIEWER_MAX_ADDRESS 바이트여야 한다.
 bool viewerParseAddress(const char* text, char* url, char* origin);
 bool viewerIsSameOrigin(const char* url, const char* origin);
+// url은 VIEWER_MAX_ADDRESS 바이트여야 한다. 형식이 다른 번호면 false다.
+bool viewerDisplayUrl(const char* origin, const char* encodedId, char* url);
+bool viewerReloadUrl(const char* current, const char* origin, char* url);
 
 // 접속 목록은 "주소<탭>이름" 줄을 줄 바꿈으로 이은 글자다. 돌려받은 글자는 viewerFreeText로 놓는다.
 wchar_t* viewerHostsClean(const wchar_t* hosts);

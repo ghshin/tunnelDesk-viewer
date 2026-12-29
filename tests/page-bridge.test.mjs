@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/core/page-bridge.js', import.meta.url), 'utf8');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function openPage({ platform = 'macos', initialStatus, webkit = false } = {}) {
+function openPage({ platform = 'macos', initialStatus, webkit = false, beforeLoad } = {}) {
   const sent = [];
   const keys = [];
   const listeners = {};
@@ -23,6 +23,7 @@ function openPage({ platform = 'macos', initialStatus, webkit = false } = {}) {
   addElement('connection', false);
   addElement('authForm', false);
   addElement('stage', false);
+  elements.screen = { id: 'screen', volume: 1, muted: false };
   let mutate;
   const document = {
     activeElement: null, documentElement: {}, body: {},
@@ -50,6 +51,7 @@ function openPage({ platform = 'macos', initialStatus, webkit = false } = {}) {
     MutationObserver: class { constructor(callback) { mutate = callback; } observe() {} },
   });
   if (initialStatus) window.__trInitialStatus = initialStatus;
+  beforeLoad?.({ window, elements });
   listeners.DOMContentLoaded();
   return { sent, keys, elements, window, navigator, document, mutate: () => mutate(), receive: (data) => listeners.message({ data }), fire: (name, event) => listeners[`window:${name}`](event) };
 }
@@ -165,4 +167,22 @@ test('호스트의 이름을 앱에 한 번 알리고, 앱이 물으면 다시 �
   assert.equal(messages().length, 1);
   page.receive('state?');
   assert.equal(messages().length, 2);
+});
+
+test('이 창의 소리만 끄고 접속 화면의 소리 설정은 바꾸지 않는다', () => {
+  const page = openPage({ webkit: true });
+  page.window.__viewerReceive('mute\t1');
+  assert.deepEqual([page.elements.screen.volume, page.elements.screen.muted], [0, false]);
+  page.window.__viewerReceive('mute\t0');
+  assert.deepEqual([page.elements.screen.volume, page.elements.screen.muted], [1, false]);
+});
+
+test('영상 칸이 생기기 전에 받은 소리 끄기도 지킨다', () => {
+  const page = openPage({ webkit: true, beforeLoad: ({ window, elements }) => {
+    const { screen } = elements;
+    delete elements.screen;
+    window.__viewerReceive('mute\t1');
+    elements.screen = screen;
+  } });
+  assert.equal(page.elements.screen.volume, 0);
 });
