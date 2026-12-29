@@ -1,6 +1,7 @@
 #pragma once
-// Swift에서 C++ 규칙을 쓰기 위한 C 연결부. 규칙의 설명은 KeyRouter.h와 Address.h에 있다.
+// Swift에서 C++ 규칙을 쓰기 위한 C 연결부. 규칙의 설명은 KeyRouter.h, Address.h, HostList.h에 있다.
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -48,6 +49,14 @@ const char* viewerKeyCodeName(uint16_t code);
 // url과 origin은 각각 VIEWER_MAX_ADDRESS 바이트여야 한다.
 bool viewerParseAddress(const char* text, char* url, char* origin);
 bool viewerIsSameOrigin(const char* url, const char* origin);
+
+// 접속 목록은 "주소<탭>이름" 줄을 줄 바꿈으로 이은 글자다. 돌려받은 글자는 viewerFreeText로 놓는다.
+wchar_t* viewerHostsClean(const wchar_t* hosts);
+wchar_t* viewerHostsWithRecent(const wchar_t* hosts, const wchar_t* origin);
+wchar_t* viewerHostsWithName(const wchar_t* hosts, const wchar_t* origin, const wchar_t* name, bool byUser);
+wchar_t* viewerHostsWithout(const wchar_t* hosts, const wchar_t* origin);
+wchar_t* viewerHostLabel(const wchar_t* origin, const wchar_t* name);
+void viewerFreeText(wchar_t* text);
 
 #ifdef __cplusplus
 }

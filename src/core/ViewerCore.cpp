@@ -1,5 +1,6 @@
 #include "include/ViewerCore.h"
 #include "Address.h"
+#include "HostList.h"
 #include "KeyRouter.h"
 #include <algorithm>
 #include <cstring>
@@ -31,6 +32,28 @@ bool narrow(const std::wstring& text, char* output) {
   for (size_t i = 0; i < text.size(); ++i) output[i] = static_cast<char>(text[i]);
   output[text.size()] = '\0';
   return true;
+}
+
+wchar_t* copyText(const std::wstring& text) {
+  auto* copy = new wchar_t[text.size() + 1];
+  std::copy_n(text.c_str(), text.size() + 1, copy);
+  return copy;
+}
+
+std::vector<viewer::SavedHost> readHosts(std::wstring_view text) {
+  std::vector<std::wstring> lines;
+  while (!text.empty()) {
+    const auto end = std::min(text.find(L'\n'), text.size());
+    lines.emplace_back(text.substr(0, end));
+    text.remove_prefix(std::min(end + 1, text.size()));
+  }
+  return viewer::parseHosts(lines);
+}
+
+wchar_t* writeHosts(const std::vector<viewer::SavedHost>& hosts) {
+  std::wstring text;
+  for (const auto& line : viewer::formatHosts(hosts)) text += line + L'\n';
+  return copyText(text);
 }
 
 } // namespace
@@ -71,3 +94,12 @@ bool viewerParseAddress(const char* text, char* url, char* origin) {
 }
 
 bool viewerIsSameOrigin(const char* url, const char* origin) { return viewer::isSameOrigin(widen(url), widen(origin)); }
+
+wchar_t* viewerHostsClean(const wchar_t* hosts) { return writeHosts(readHosts(hosts)); }
+wchar_t* viewerHostsWithRecent(const wchar_t* hosts, const wchar_t* origin) { return writeHosts(viewer::withRecentHost(readHosts(hosts), origin)); }
+wchar_t* viewerHostsWithName(const wchar_t* hosts, const wchar_t* origin, const wchar_t* name, bool byUser) {
+  return writeHosts(viewer::withHostName(readHosts(hosts), origin, name, byUser ? viewer::NameSource::User : viewer::NameSource::Host));
+}
+wchar_t* viewerHostsWithout(const wchar_t* hosts, const wchar_t* origin) { return writeHosts(viewer::withoutHost(readHosts(hosts), origin)); }
+wchar_t* viewerHostLabel(const wchar_t* origin, const wchar_t* name) { return copyText(viewer::hostLabel({origin, name})); }
+void viewerFreeText(wchar_t* text) { delete[] text; }
