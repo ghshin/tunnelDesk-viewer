@@ -5,11 +5,15 @@
 [TunnelDesk](https://github.com/ghshin/tunnelDesk) 호스트에 접속해 **`Alt+Tab`, `Win` 같은 시스템 단축키까지 원격으로 보내는** 앱입니다. Windows용은 동작을 확인했고, macOS용은 개발 중이며, Linux는 구조만 준비했습니다. 화면, 소리, 파일 전송은 호스트의 웹 접속 화면을 그대로 씁니다.
 
 > [!IMPORTANT]
-> 개발 중이며 배포 파일은 없습니다. TailRemote, WireGuard 프로젝트와 관련이 없습니다.
+> TailRemote, WireGuard 프로젝트와 관련이 없습니다.
+
+## 설치 (Windows 11 x64)
+
+[Releases](https://github.com/ghshin/tunnelDesk-viewer/releases)에서 압축 파일을 받아 원하는 폴더에 풀고 `TunnelDeskViewer.exe`를 실행합니다. 설치 과정은 없습니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 나올 수 있으며, 이때 `추가 정보` → `실행`을 누릅니다. macOS용 배포 파일은 없으므로 직접 빌드합니다.
 
 ## 사용법
 
-1. 호스트 주소를 입력합니다. 예: `10.0.0.2` (포트를 생략하면 7445)
+1. 호스트 주소를 입력합니다. 예: `10.0.0.2` (포트를 생략하면 7445). Windows용은 다음부터 **접속 목록**에서 고릅니다.
 2. 접속 코드를 입력합니다. 로그인은 이 PC에 유지됩니다. 로그인 쿠키에 접속 코드가 들어 있으므로, 함께 쓰는 PC에서는 메뉴의 **로그아웃**으로 지우세요.
 3. 원격 화면이 보이고 창이 맨 앞에 있으면 모든 키가 원격으로 갑니다.
 
@@ -19,6 +23,7 @@
 |---|---|
 | `한/영` | Windows 호스트에는 그대로, Mac 호스트에는 `Control+Option+Space`(다음 입력 소스 선택)로 보냅니다. Mac에서 이 단축키를 끄거나 바꿨다면 동작하지 않습니다 |
 | `Ctrl+Alt+Del` | Windows가 가로채므로 메뉴의 **보내기**나 `Ctrl+Alt+End`를 씁니다 |
+| 접속 목록 (Windows용) | 메뉴의 **연결 → 접속 목록**에서 추가, 이름 바꾸기, 삭제를 합니다. 접속 중에 다른 호스트를 고르면 새 창으로 열립니다. 목록은 이 PC에만 저장하고 접속 코드는 넣지 않습니다. **로그아웃**과 **삭제**는 그 호스트의 로그인만 지웁니다. 다만 같은 IP를 포트만 달리해 쓰는 호스트는 로그인을 함께 씁니다 |
 | 여러 모니터 (Windows용) | 메뉴의 **화면**에서 다른 모니터를 고르면 새 창으로 열리고, 이미 열려 있으면 그 창이 앞으로 나옵니다. 다음에 앱을 켜면 마지막에 연 모니터가 나옵니다. 소리는 처음 연 창에서만 나며, 같은 메뉴의 **이 창의 소리 끄기**로 창마다 바꿉니다. 휴대폰 같은 다른 기기가 접속하면 모든 창이 끊깁니다 |
 | 클립보드(텍스트) | 창이 맨 앞에 있을 때 원격에서 복사한 것은 자동으로 가져옵니다. 내 PC의 것은 붙여넣기 키(`Ctrl+V`, `Win+V`)를 누를 때만 보냅니다. 이미지와 파일은 지원하지 않습니다 |
 
@@ -33,7 +38,7 @@ ctest --test-dir build -C Release --output-on-failure
 node --test tests/*.test.mjs
 ```
 
-`build\Release\TunnelDeskViewer.exe`가 만들어집니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
+`build\Release\TunnelDeskViewer.exe`가 만들어집니다. 배포용 압축 파일은 `pwsh scripts/package-windows.ps1`로 만듭니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
 
 **macOS:** macOS 13 이상과 Xcode Command Line Tools가 필요합니다. `--tests`를 붙이려면 전체 Xcode가 필요합니다.
 
@@ -56,4 +61,4 @@ open ~/Applications/TunnelDesk\ Viewer.app
 
 ## 라이선스
 
-[AGPL-3.0](LICENSE). macOS의 키 가로채기, `Caps Lock` 처리, 화면 멈춤 방지는 [cokactail-viewer](https://github.com/kstost/cokactail-viewer)(AGPL-3.0)의 코드를 고쳐 썼고, 해당 파일에 출처를 적었습니다.
+[AGPL-3.0](LICENSE). macOS의 키 가로채기, `Caps Lock` 처리, 화면 멈춤 방지는 [cokactail-viewer](https://github.com/kstost/cokactail-viewer)(AGPL-3.0)의 코드를 고쳐 썼고, 해당 파일에 출처를 적었습니다. 외부 구성 요소는 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 있습니다.

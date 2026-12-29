@@ -1,5 +1,7 @@
 #include "ViewerWindow.h"
 #include "Clipboard.h"
+#include "HostListDialog.h"
+#include "HostStore.h"
 #include "PageBridge.h"
 #include "Strings.h"
 #include "resource.h"
@@ -17,29 +19,38 @@ namespace viewer {
 namespace {
 
 constexpr wchar_t kWindowClass[] = L"TunnelDeskViewer";
-constexpr wchar_t kTitle[] = L"TunnelDesk Viewer";
-constexpr wchar_t kRegistryKey[] = L"Software\\TunnelDeskViewer";
-constexpr wchar_t kAddressValue[] = L"Address";
 constexpr int kDefaultWidth = 1280, kDefaultHeight = 800;
 // 붙여넣기 키를 누른 뒤 화면이 클립보드를 요청할 때까지 허용하는 시간이다.
 constexpr ULONGLONG kPasteWindowMs = 1000;
 constexpr size_t kMaxDisplays = 16;
 constexpr size_t kMaxDisplayLabel = 128;
 constexpr wchar_t kDisplayProperty[] = L"TunnelDeskViewer.Display";
+constexpr wchar_t kHostProperty[] = L"TunnelDeskViewer.Host";
 
 // WebView2 콜백 안에서 대화 상자를 띄우면 메시지 처리가 겹치므로 뒤로 미룬다.
 constexpr UINT kLoadFailedMessage = WM_APP + 3;
 constexpr UINT kRecreateMessage = WM_APP + 4;
 constexpr UINT kWebViewFailedMessage = WM_APP + 5;
-constexpr UINT kSignOutFailedMessage = WM_APP + 6;
+constexpr UINT kForgetDoneMessage = WM_APP + 6; // wParam은 성공 여부다
+
+// 로그인을 지우는 중에 창을 닫으면 끝날 때까지 이만큼 기다린다.
+constexpr UINT_PTR kCloseTimer = 1;
+constexpr UINT kCloseTimeoutMs = 5000;
 
 ViewerWindow* activeWindow = nullptr; // WinEvent 콜백에는 사용자 데이터를 넘길 수 없다
 
-enum Command { kChangeAddress = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kShowKeys, kAbout, kMute, kFirstDisplay = 200 };
+enum Command { kShowHosts = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kShowKeys, kAbout, kMute, kFirstDisplay = 200 };
 
-// 로그인은 모든 창이 함께 쓰므로 한 창에서 로그아웃하면 나머지도 새로 고쳐야 연결이 끊긴다.
+// 로그인은 모든 창이 함께 쓰므로 한 창에서 로그아웃하면 같은 호스트의 창을 모두 새로 고쳐야 연결이 끊긴다.
+// wParam은 호스트의 urlMark다.
 UINT signedOutMessage() {
   static const UINT message = RegisterWindowMessageW(L"TunnelDeskViewer.SignedOut");
+  return message;
+}
+
+// 다른 창에서 이 호스트를 다시 골랐다. 연결에 실패한 창이면 다시 연결한다.
+UINT chosenAgainMessage() {
+  static const UINT message = RegisterWindowMessageW(L"TunnelDeskViewer.ChosenAgain");
   return message;
 }
 
@@ -51,27 +62,26 @@ std::vector<HWND> otherViewers(HWND self) {
   return windows;
 }
 
-// 창끼리 어느 화면을 보는지 비교하는 값. 0은 화면을 모른다는 뜻이다.
-HANDLE displayMark(const std::wstring& url) {
+// 창에 붙여 어느 호스트와 화면을 보는지 비교하는 값.
+HANDLE urlMark(const std::wstring& url) {
   return reinterpret_cast<HANDLE>(std::hash<std::wstring>{}(url) | 1);
+}
+
+bool activateViewer(HWND self, const wchar_t* property, const std::wstring& url) {
+  for (HWND other : otherViewers(self)) {
+    if (GetPropW(other, property) != urlMark(url)) continue;
+    if (IsIconic(other)) ShowWindowAsync(other, SW_RESTORE);
+    SetForegroundWindow(other);
+    PostMessageW(other, chosenAgainMessage(), 0, 0);
+    return true;
+  }
+  return false;
 }
 
 std::wstring takeString(LPWSTR value) {
   std::wstring result = value ? value : L"";
   CoTaskMemFree(value);
   return result;
-}
-
-std::wstring loadAddress() {
-  wchar_t buffer[512]{};
-  DWORD size = sizeof(buffer);
-  RegGetValueW(HKEY_CURRENT_USER, kRegistryKey, kAddressValue, RRF_RT_REG_SZ, nullptr, buffer, &size);
-  return buffer;
-}
-
-void saveAddress(const std::wstring& origin) {
-  RegSetKeyValueW(HKEY_CURRENT_USER, kRegistryKey, kAddressValue, REG_SZ, origin.c_str(),
-                  static_cast<DWORD>((origin.size() + 1) * sizeof(wchar_t)));
 }
 
 std::wstring dataFolder() {
@@ -101,41 +111,9 @@ std::vector<std::wstring> split(const std::wstring& text, size_t limit) {
   return parts;
 }
 
-INT_PTR CALLBACK connectDialog(HWND dialog, UINT message, WPARAM w, LPARAM l) {
-  auto* address = reinterpret_cast<Address*>(GetWindowLongPtrW(dialog, DWLP_USER));
-  if (message == WM_INITDIALOG) {
-    SetWindowLongPtrW(dialog, DWLP_USER, l);
-    SetWindowTextW(dialog, text(Text::AddressTitle));
-    SetDlgItemTextW(dialog, IDC_ADDRESS_LABEL, text(Text::AddressLabel));
-    SetDlgItemTextW(dialog, IDC_ADDRESS_HINT, text(Text::AddressHint));
-    SetDlgItemTextW(dialog, IDC_ADDRESS, reinterpret_cast<Address*>(l)->origin.c_str());
-    SetDlgItemTextW(dialog, IDOK, text(Text::Ok));
-    SetDlgItemTextW(dialog, IDCANCEL, text(Text::Cancel));
-    return TRUE;
-  }
-  if (message != WM_COMMAND) return FALSE;
-  if (LOWORD(w) == IDCANCEL) {
-    EndDialog(dialog, IDCANCEL);
-    return TRUE;
-  }
-  if (LOWORD(w) == IDOK) {
-    wchar_t input[1024]{};
-    GetDlgItemTextW(dialog, IDC_ADDRESS, input, ARRAYSIZE(input));
-    if (auto parsed = parseAddress(input)) {
-      *address = *parsed;
-      EndDialog(dialog, IDOK);
-    } else {
-      MessageBoxW(dialog, text(Text::AddressInvalid), kTitle, MB_ICONWARNING);
-      SetFocus(GetDlgItem(dialog, IDC_ADDRESS));
-    }
-    return TRUE;
-  }
-  return FALSE;
-}
-
 HMENU createMenu(HMENU displays) {
   HMENU menu = CreateMenu(), connection = CreatePopupMenu(), send = CreatePopupMenu(), help = CreatePopupMenu();
-  AppendMenuW(connection, MF_STRING, kChangeAddress, text(Text::MenuChangeAddress));
+  AppendMenuW(connection, MF_STRING, kShowHosts, text(Text::MenuHosts));
   AppendMenuW(connection, MF_STRING, kReload, text(Text::MenuReload));
   AppendMenuW(connection, MF_STRING, kSignOut, text(Text::MenuSignOut));
   AppendMenuW(connection, MF_SEPARATOR, 0, nullptr);
@@ -174,7 +152,10 @@ bool ViewerWindow::create(HINSTANCE instance, int show, const std::wstring& init
   activeWindow = this;
   desktopHook_ = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr, desktopSwitched, 0, 0,
                                  WINEVENT_OUTOFCONTEXT);
-  if (auto parsed = parseAddress(initialAddress.empty() ? loadAddress() : initialAddress)) address_ = *parsed;
+  if (auto parsed = parseAddress(initialAddress)) {
+    address_ = *parsed;
+    if (!muted) updateHosts([&](auto hosts) { return withRecentHost(hosts, address_.origin); }); // 모니터를 연 창은 뺀다
+  }
   ShowWindow(window_, show);
   if (!capture_.start(window_)) MessageBoxW(window_, text(Text::HookFailed), kTitle, MB_ICONWARNING);
   createWebView();
@@ -341,43 +322,109 @@ void CALLBACK ViewerWindow::desktopSwitched(HWINEVENTHOOK, DWORD, HWND, LONG, LO
 }
 
 void ViewerWindow::connect(const Address& address) {
-  if (address.origin.empty()) return askAddress();
-  if (address.origin != address_.origin) displays_.clear();
+  if (address.origin.empty()) return showHosts();
   address_ = address;
-  saveAddress(address_.origin);
+  SetPropW(window_, kHostProperty, urlMark(address_.origin));
   setRemoteVisible(false);
   if (!webView_) return; // WebView가 준비되면 이 주소를 연다
   webView_->Navigate(address_.url.c_str());
   address_.url = reloadUrl(address_.url, address_.origin); // 접속 코드가 든 주소는 한 번만 쓴다
 }
 
-void ViewerWindow::askAddress() {
-  Address entered = address_;
-  const auto result = DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_CONNECT), window_, connectDialog,
-                                      reinterpret_cast<LPARAM>(&entered));
-  if (result == IDOK) connect(entered);
+void ViewerWindow::showHosts() {
+  if (isChoosingHost_) return;
+  isChoosingHost_ = true;
+  const auto chosen = chooseHost(instance_, window_, [this](const std::wstring& origin) { return forgetLogin(origin); });
+  isChoosingHost_ = false;
+  refreshHostName();
+  if (chosen) openHost(*chosen);
+  else if (address_.origin.empty()) close(); // 접속하지 않은 빈 창을 남기지 않는다
+}
+
+// 창 하나는 호스트 하나만 맡는다. 이미 접속한 창에서 다른 호스트를 고르면 새 창으로 연다.
+void ViewerWindow::openHost(const Address& address) {
+  const bool isUnused = address_.origin.empty();
+  // 직접 골랐을 때만 목록에 넣는다. 새로 고침은 지운 호스트를 되살리지 않는다.
+  if (!updateHosts([&](auto hosts) { return withRecentHost(hosts, address.origin); })) {
+    MessageBoxW(window_, text(Text::HostsSaveFailed), kTitle, MB_ICONWARNING);
+  }
+  if (address.origin == address_.origin) {
+    if (address.url != address.origin + L"/") connect(address); // 접속 코드가 든 주소
+    else if (!remoteVisible_) connect(address_);                 // 연결에 실패했던 호스트
+  } else if (activateViewer(window_, kHostProperty, address.origin)) {
+    if (isUnused) close();
+  } else if (isUnused) {
+    connect(address);
+  } else {
+    launchViewer(address.origin, false); // 명령줄은 다른 프로그램이 볼 수 있어 접속 코드를 넘기지 않는다
+  }
 }
 
 void ViewerWindow::signOut() {
-  if (!webView_ || MessageBoxW(window_, text(Text::SignOutConfirm), kTitle, MB_ICONQUESTION | MB_OKCANCEL) != IDOK) return;
-  // 로그인 쿠키에는 접속 코드가 들어 있고 방문 기록에도 코드가 든 주소가 남을 수 있어 모두 지운다.
+  if (address_.origin.empty() || MessageBoxW(window_, text(Text::SignOutConfirm), kTitle, MB_ICONQUESTION | MB_OKCANCEL) != IDOK) return;
+  if (!forgetLogin(address_.origin)) MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+}
+
+// 로그인 쿠키에는 접속 코드가 들어 있고 방문 기록에도 코드가 든 주소가 남을 수 있다.
+// 쿠키는 이 호스트의 것만, 접속에 필요 없는 방문 기록은 모두 지운다.
+bool ViewerWindow::forgetLogin(const std::wstring& origin) {
   ComPtr<ICoreWebView2_13> webView13;
-  ComPtr<ICoreWebView2Profile> profile;
-  ComPtr<ICoreWebView2Profile2> profile2;
-  HRESULT result = webView_.As(&webView13);
-  if (SUCCEEDED(result)) result = webView13->get_Profile(&profile);
-  if (SUCCEEDED(result)) result = profile.As(&profile2);
+  ComPtr<ICoreWebView2CookieManager> cookies;
+  HRESULT result = webView_ ? webView_.As(&webView13) : E_NOT_VALID_STATE;
+  if (SUCCEEDED(result)) result = webView13->get_CookieManager(&cookies);
   if (SUCCEEDED(result)) {
-    result = profile2->ClearBrowsingDataAll(Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
-      [this](HRESULT cleared) -> HRESULT {
-        PostMessageW(window_, SUCCEEDED(cleared) ? WM_COMMAND : kSignOutFailedMessage, kReload, 0);
-        if (SUCCEEDED(cleared)) {
-          for (HWND other : otherViewers(window_)) PostMessageW(other, signedOutMessage(), 0, 0);
+    result = cookies->GetCookies(origin.c_str(), Callback<ICoreWebView2GetCookiesCompletedHandler>(
+      [this, webView13, cookies, origin](HRESULT found, ICoreWebView2CookieList* list) -> HRESULT {
+        UINT count = 0;
+        if (SUCCEEDED(found)) found = list->get_Count(&count);
+        for (UINT i = 0; SUCCEEDED(found) && i < count; ++i) {
+          ComPtr<ICoreWebView2Cookie> cookie;
+          found = list->GetValueAtIndex(i, &cookie);
+          if (SUCCEEDED(found)) found = cookies->DeleteCookie(cookie.Get());
         }
+        ComPtr<ICoreWebView2Profile> profile;
+        ComPtr<ICoreWebView2Profile2> profile2;
+        if (SUCCEEDED(found)) found = webView13->get_Profile(&profile);
+        if (SUCCEEDED(found)) found = profile.As(&profile2);
+        if (SUCCEEDED(found)) {
+          const auto kinds = static_cast<COREWEBVIEW2_BROWSING_DATA_KINDS>(COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY |
+                                                                           COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE);
+          found = profile2->ClearBrowsingData(kinds, Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
+            [this, origin](HRESULT cleared) -> HRESULT {
+              finishForgetting(origin, cleared);
+              return S_OK;
+            }).Get());
+        }
+        if (FAILED(found)) finishForgetting(origin, found);
         return S_OK;
       }).Get());
   }
-  if (FAILED(result)) PostMessageW(window_, kSignOutFailedMessage, 0, 0);
+  if (SUCCEEDED(result)) ++pendingForgets_;
+  return SUCCEEDED(result);
+}
+
+// 중간에 실패해도 쿠키는 이미 지워졌을 수 있으므로 열린 창은 모두 새로 고친다.
+void ViewerWindow::finishForgetting(const std::wstring& origin, HRESULT result) {
+  const auto mark = reinterpret_cast<WPARAM>(urlMark(origin));
+  PostMessageW(window_, signedOutMessage(), mark, 0);
+  for (HWND other : otherViewers(window_)) PostMessageW(other, signedOutMessage(), mark, 0);
+  PostMessageW(window_, kForgetDoneMessage, SUCCEEDED(result), 0);
+}
+
+void ViewerWindow::refreshHostName() {
+  for (const auto& host : loadHosts()) if (host.origin == address_.origin) hostName_ = hostLabel(host);
+  showCurrentDisplay();
+}
+
+// 로그인을 지우는 중이면 창만 숨기고 끝난 뒤에 닫는다. 먼저 닫으면 접속 코드가 든 쿠키가 남을 수 있다.
+void ViewerWindow::close() {
+  if (pendingForgets_ == 0) {
+    DestroyWindow(window_);
+    return;
+  }
+  isClosing_ = true;
+  ShowWindow(window_, SW_HIDE);
+  SetTimer(window_, kCloseTimer, kCloseTimeoutMs, nullptr);
 }
 
 void ViewerWindow::resizeWebView() {
@@ -419,15 +466,13 @@ void ViewerWindow::openDisplay(size_t index) {
   if (index >= menuDisplays_.size()) return;
   const std::wstring& url = menuDisplays_[index].url;
   // 같은 화면을 두 창에서 열면 접속 화면이 먼저 연 창을 끊으므로 이미 열린 창을 앞으로 가져온다.
-  for (HWND other : otherViewers(window_)) {
-    if (GetPropW(other, kDisplayProperty) != displayMark(url)) continue;
-    if (IsIconic(other)) ShowWindowAsync(other, SW_RESTORE);
-    SetForegroundWindow(other);
-    return;
-  }
+  if (!activateViewer(window_, kDisplayProperty, url)) launchViewer(url, true);
+}
+
+void ViewerWindow::launchViewer(const std::wstring& url, bool muted) {
   wchar_t program[MAX_PATH]{};
   const DWORD length = GetModuleFileNameW(nullptr, program, ARRAYSIZE(program));
-  std::wstring command = L"\"" + std::wstring(program) + L"\" \"" + url + L"\" " + kMutedOption;
+  std::wstring command = L"\"" + std::wstring(program) + L"\" \"" + url + L"\"" + (muted ? std::wstring(L" ") + kMutedOption : L"");
   STARTUPINFOW startup{sizeof(startup)};
   PROCESS_INFORMATION process{};
   // 창마다 프로세스를 따로 두어 키보드 훅과 화면이 서로 영향을 주지 않게 한다. 로그인은 같은 폴더를 써서 함께 쓴다.
@@ -442,12 +487,14 @@ void ViewerWindow::openDisplay(size_t index) {
 }
 
 void ViewerWindow::showCurrentDisplay() {
-  std::wstring title = kTitle;
+  std::wstring title;
+  if (!hostName_.empty()) title = hostName_ + L" - ";
   if (displays_.size() > 1) {
-    for (const auto& display : displays_) if (display.url == address_.url) title = display.label + L" - " + kTitle;
+    for (const auto& display : displays_) if (display.url == address_.url) title += display.label + L" - ";
   }
+  title += kTitle;
   SetWindowTextW(window_, title.c_str());
-  SetPropW(window_, kDisplayProperty, displayMark(address_.url));
+  SetPropW(window_, kDisplayProperty, urlMark(address_.url));
 }
 
 void ViewerWindow::setRemoteVisible(bool visible) {
@@ -480,6 +527,11 @@ void ViewerWindow::handlePageMessage(const std::wstring& message) {
     setDisplays(fields);
     return;
   }
+  if (message.starts_with(L"host\t")) {
+    updateHosts([&](auto hosts) { return withHostName(std::move(hosts), address_.origin, message.substr(5), NameSource::Host); });
+    refreshHostName();
+    return;
+  }
   const auto parts = split(message, 3);
   if (parts[0] == L"state" && parts.size() == 3) {
     capture_.setPlatform(parts[2] == L"mac" ? HostPlatform::Mac : HostPlatform::Windows);
@@ -504,10 +556,10 @@ void ViewerWindow::replyClipboard(const std::wstring& id, bool ok, const std::ws
 void ViewerWindow::handleCommand(int command) {
   if (command >= kFirstDisplay) return openDisplay(static_cast<size_t>(command - kFirstDisplay));
   switch (command) {
-  case kChangeAddress: askAddress(); break;
+  case kShowHosts: showHosts(); break;
   case kReload: connect(address_); break;
   case kSignOut: signOut(); break;
-  case kExit: DestroyWindow(window_); break;
+  case kExit: close(); break;
   case kSendCtrlAltDel: sendCtrlAltDel(); break;
   case kMute: setMuted(!muted_); break;
   case kShowKeys: MessageBoxW(window_, text(Text::KeysBody), kTitle, MB_ICONINFORMATION); break;
@@ -519,8 +571,12 @@ void ViewerWindow::handleCommand(int command) {
 }
 
 LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
+  if (message == chosenAgainMessage()) {
+    if (!remoteVisible_ && !address_.origin.empty()) connect(address_);
+    return 0;
+  }
   if (message == signedOutMessage()) {
-    if (!address_.origin.empty()) connect(address_);
+    if (!address_.origin.empty() && reinterpret_cast<HANDLE>(w) == urlMark(address_.origin)) connect(address_);
     return 0;
   }
   switch (message) {
@@ -542,8 +598,19 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   case kWebViewFailedMessage:
     MessageBoxW(window_, text(Text::WebViewFailed), kTitle, MB_ICONERROR);
     return 0;
-  case kSignOutFailedMessage:
-    MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+  case kForgetDoneMessage:
+    --pendingForgets_;
+    if (!w) MessageBoxW(window_, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+    if (isClosing_ && pendingForgets_ == 0) DestroyWindow(window_);
+    return 0;
+  case WM_TIMER:
+    if (w != kCloseTimer) break;
+    KillTimer(window_, kCloseTimer);
+    MessageBoxW(nullptr, text(Text::SignOutFailed), kTitle, MB_ICONWARNING);
+    DestroyWindow(window_);
+    return 0;
+  case WM_CLOSE:
+    close();
     return 0;
   case WM_COMMAND:
     handleCommand(LOWORD(w));
@@ -581,6 +648,7 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   case WM_DESTROY:
     WTSUnRegisterSessionNotification(window_);
     RemovePropW(window_, kDisplayProperty);
+    RemovePropW(window_, kHostProperty);
     if (desktopHook_) UnhookWinEvent(desktopHook_);
     activeWindow = nullptr;
     setRemoteVisible(false);

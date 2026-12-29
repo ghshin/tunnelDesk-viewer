@@ -1,4 +1,5 @@
 #include "Address.h"
+#include "HostList.h"
 #include "KeyRouter.h"
 #include "WindowsKeys.h"
 #include "include/ViewerCore.h"
@@ -264,13 +265,45 @@ int testDisplayAddress() {
   return 0;
 }
 
+int testHostList() {
+  const std::wstring pc = L"http://10.0.0.2:7445", mac = L"http://10.0.0.3:7445";
+  // 저장된 값은 다른 프로그램이 바꿀 수 있으므로 주소가 아닌 것과 겹치는 것은 버린다.
+  auto hosts = parseHosts({pc + L"\tOffice", mac, L"javascript:alert(1)\tx", pc + L"/t/A3K9M7\tx", pc + L"\tAgain", L""});
+  CHECK(formatHosts(hosts) == (std::vector<std::wstring>{pc + L"\tOffice", mac + L"\t"}));
+  CHECK(hostLabel(hosts[0]) == L"Office" && hostLabel(hosts[1]) == L"10.0.0.3:7445");
+
+  // 마지막에 접속한 호스트가 맨 위에 온다. 이름은 유지한다.
+  hosts = withRecentHost(hosts, mac);
+  CHECK(hosts.size() == 2 && hosts[0].origin == mac && hosts[1].name == L"Office");
+  hosts = withRecentHost(hosts, L"http://10.0.0.4:7445");
+  CHECK(hosts.size() == 3 && hosts[0].name.empty());
+
+  // 호스트가 알려 준 이름은 비어 있을 때만 넣고, 직접 바꾼 이름은 덮지 않는다.
+  hosts = withHostName(hosts, mac, L"  Mac\tmini\n", NameSource::Host);
+  hosts = withHostName(hosts, pc, L"DESKTOP-1", NameSource::Host);
+  CHECK(hosts[1].name == L"Mac mini" && hosts[2].name == L"Office");
+  hosts = withHostName(hosts, pc, L"Home", NameSource::User);
+  CHECK(hosts[2].name == L"Home");
+  hosts = withHostName(hosts, pc, std::wstring(500, L'a'), NameSource::User);
+  CHECK(hosts[2].name.size() == 64);
+  // 두 칸을 쓰는 글자를 반으로 자르지 않는다.
+  hosts = withHostName(hosts, pc, std::wstring(63, L'a') + L"\xD83D\xDE00", NameSource::User);
+  CHECK(hosts[2].name == std::wstring(63, L'a'));
+  CHECK(withHostName(hosts, L"http://unknown:7445", L"x", NameSource::Host).size() == 3);
+
+  hosts = withoutHost(hosts, mac);
+  CHECK(hosts.size() == 2 && hosts[1].origin == pc);
+  CHECK(parseHosts({}).empty() && withoutHost({}, pc).empty());
+  return 0;
+}
+
 } // namespace
 
 int main() {
   for (auto test : {testForwardsSystemShortcuts, testLeavesKeysAloneWhenNotArmed, testKeyBelongsToWhoeverSawThePress,
                     testReleaseChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
                     testMissedKeyUp, testReleaseChordRightAfterStateChange, testCoreInterface, testAddress,
-                    testDisplayAddress}) {
+                    testDisplayAddress, testHostList}) {
     if (test() != 0) return 1;
   }
   std::puts("test_core: ALL PASSED");
