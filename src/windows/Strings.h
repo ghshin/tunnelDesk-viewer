@@ -4,9 +4,9 @@
 namespace viewer {
 
 enum class Text {
-  MenuConnect, MenuChangeAddress, MenuReload, MenuSignOut, MenuExit, MenuSend, MenuSendCtrlAltDel, MenuHelp, MenuKeys, MenuAbout,
+  MenuConnect, MenuChangeAddress, MenuReload, MenuSignOut, MenuExit, MenuSend, MenuSendCtrlAltDel, MenuDisplays, MenuNoDisplays, MenuMute, MenuHelp, MenuKeys, MenuAbout,
   AddressTitle, AddressLabel, AddressHint, Ok, Cancel, AddressInvalid, LoadFailed, SignOutConfirm,
-  KeysBody, HookFailed, WebViewFailed, SignOutFailed,
+  KeysBody, HookFailed, WebViewFailed, SignOutFailed, OpenFailed,
 };
 
 // 순서는 Text와 같다. 앞이 한국어, 뒤가 영어다.
@@ -19,6 +19,9 @@ inline const wchar_t* text(Text id) {
     {L"끝내기(&X)", L"E&xit"},
     {L"보내기(&S)", L"&Send"},
     {L"Ctrl+Alt+Del", L"Ctrl+Alt+Del"},
+    {L"화면(&D)", L"&Displays"},
+    {L"연결하면 원격 모니터가 나옵니다", L"Remote displays appear once connected"},
+    {L"이 창의 소리 끄기(&M)", L"&Mute this window"},
     {L"도움말(&H)", L"&Help"},
     {L"키보드 사용법(&K)", L"&Keyboard"},
     {L"정보(&A)", L"&About"},
@@ -42,8 +45,9 @@ inline const wchar_t* text(Text id) {
      L"Could not start WebView2. Check that the Microsoft Edge WebView2 Runtime is installed."},
     {L"저장된 로그인을 지우지 못했습니다. 앱을 끄고 %LOCALAPPDATA%\\TunnelDeskViewer 폴더를 지우세요.",
      L"Could not remove the saved sign-in. Close the app and delete %LOCALAPPDATA%\\TunnelDeskViewer."},
+    {L"새 창을 열지 못했습니다.", L"Could not open a new window."},
   };
-  static_assert(std::size(kTexts) == static_cast<size_t>(Text::SignOutFailed) + 1);
+  static_assert(std::size(kTexts) == static_cast<size_t>(Text::OpenFailed) + 1);
   static const bool isKorean = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN;
   return kTexts[static_cast<size_t>(id)][isKorean ? 0 : 1];
 }
