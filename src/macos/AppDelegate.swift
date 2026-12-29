@@ -1,12 +1,14 @@
 // 권한 안내와 종료 처리의 일부는 cokactail-viewer(https://github.com/kstost/cokactail-viewer, AGPL-3.0)를 고쳐 썼다.
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let viewer = ViewerController()
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private let windows = HostWindows()
     private var healthTimer: Timer?
     private var signalSources: [DispatchSourceSignal] = []
     private var permissionAlert: NSAlert?
     private var hasStarted = false
+    /// 로그인을 지우는 중에 앱을 끄면 이만큼까지 기다린다.
+    private static let forgetTimeout: TimeInterval = 5
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let capture = KeyCapture.shared
@@ -14,14 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CrashGuard.install()
         restoreShortcutsOnTermination()
         buildMenu()
-        capture.onForward = { [weak viewer] in viewer?.send($0) }
-        capture.onPaste = { [weak viewer] in viewer?.allowPaste() }
+        capture.onForward = { [weak windows] in windows?.active?.send($0) }
+        capture.onPaste = { [weak windows] in windows?.active?.allowPaste() }
         capture.onRelease = { NSApp.hide(nil) }
-        capture.onStateChange = { [weak viewer] in viewer?.showStatus(KeyCapture.shared.status) }
+        capture.onStateChange = { [weak windows] in windows?.viewers.forEach { $0.showStatus(KeyCapture.shared.status) } }
         capture.installTapIfPossible(prompt: true)
         capture.installLocalMonitor()
         healthTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkHealth() }
-        viewer.show()
+        windows.showList()
         NSApp.activate(ignoringOtherApps: true)
         capture.setAppActive(NSApp.isActive)
         startWhenPermitted()
@@ -29,7 +31,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) { KeyCapture.shared.setAppActive(true) }
     func applicationDidResignActive(_ notification: Notification) { KeyCapture.shared.setAppActive(false) }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { windows.viewers.isEmpty } // 최소화한 창이 남아 있으면 접속을 이어 간다
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if windows.finishForgetting({ NSApp.reply(toApplicationShouldTerminate: true) }) { return .terminateNow }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.forgetTimeout) {
+            Log.write("sign-in removal did not finish before quitting")
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = Strings.signOutUnfinished
+            alert.informativeText = Strings.signOutUnfinishedHint
+            alert.runModal()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
     func applicationWillTerminate(_ notification: Notification) { KeyCapture.shared.shutdown() }
 
     private func checkHealth() {
@@ -50,7 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !KeyCapture.shared.tapInstalled else {
             hasStarted = true
             let argument = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") && HostAddress($0) != nil }
-            return viewer.connect(argument ?? HostAddress.saved)
+            if let address = argument.flatMap(HostAddress.init) { return windows.open(address) }
+            if windows.store.hosts.isEmpty { windows.list.add() }
+            return
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -59,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: Strings.openSettings)
         alert.addButton(withTitle: Strings.quit)
         permissionAlert = alert
-        alert.beginSheetModal(for: viewer.window) { [weak self] response in
+        alert.beginSheetModal(for: windows.list.window) { [weak self] response in
             self?.permissionAlert = nil
             if !KeyCapture.shared.tapInstalled {
                 guard response == .alertFirstButtonReturn else { return NSApp.terminate(nil) }
@@ -86,16 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 메뉴. 단축키는 원격 화면이 앞에 있지 않을 때만 동작한다.
 
-    @objc private func changeAddress() {
-        guard hasStarted else { return startWhenPermitted() }
-        viewer.askAddress()
-    }
-    @objc private func reload() {
-        guard hasStarted else { return startWhenPermitted() }
-        viewer.reload()
-    }
-    @objc private func signOut() { viewer.signOut() }
-    @objc private func sendCtrlAltDel() { viewer.sendCtrlAltDel() }
+    @objc private func showHosts() { windows.showList() }
+    @objc private func reload() { windows.focused?.reload() }
+    @objc private func signOut() { windows.focused.map(windows.signOut) }
+    @objc private func sendCtrlAltDel() { windows.focused?.sendCtrlAltDel() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action == #selector(showHosts) || windows.focused != nil }
 
     private func buildMenu() {
         let menu = NSMenu()
@@ -122,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("종료", "Quit", #selector(NSApplication.terminate(_:)), "q"),
         ])
         add(Strings.pick("연결", "Connection"), [
-            item("호스트 주소 바꾸기…", "Change Address…", #selector(changeAddress), target: self),
+            item("접속 목록…", "Hosts…", #selector(showHosts), target: self),
             item("새로 고침", "Reload", #selector(reload), target: self),
             item("로그아웃", "Sign Out", #selector(signOut), target: self),
             .separator(),

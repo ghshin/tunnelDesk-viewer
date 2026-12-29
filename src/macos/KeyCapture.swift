@@ -237,6 +237,14 @@ final class KeyCapture: @unchecked Sendable {
         update()
     }
 
+    /// Lets go of every key held on the host. Call before `onForward` starts to go to another host.
+    /// The rest of a key still held by hand is swallowed.
+    func releaseHeldKeys() {
+        var outcome = ViewerOutcome()
+        viewerRouterReleaseHeld(router, &outcome)
+        forwards(of: outcome).forEach { onForward?($0) }
+    }
+
     /// Hands the keyboard to a local dialog (connect sheet, open panel, alert) while it is open.
     func beginSuspend(_ reason: String) {
         suspendCount += 1

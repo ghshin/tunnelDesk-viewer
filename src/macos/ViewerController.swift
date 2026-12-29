@@ -15,26 +15,33 @@ struct HostAddress {
         self.origin = String(cString: origin)
     }
 
-    static var saved: String {
-        get { UserDefaults.standard.string(forKey: "Address") ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: "Address") }
-    }
+    /// QR 주소처럼 접속 코드가 들어 있을 수 있는 주소.
+    var hasPath: Bool { url != origin + "/" }
 }
 
+/// 창 하나와 그 창이 보는 호스트 하나. 여러 창 사이의 일은 HostWindows가 맡는다.
 final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSWindowDelegate, WKScriptMessageHandler {
     let window: NSWindow
     let webView: WKWebView
-    private var origin = ""
+    let origin: String
+    private(set) var isRemoteShowing = false
+    private(set) var hostIsMac = false
+    private weak var owner: HostWindows?
     private var pasteAllowedUntil: TimeInterval = 0
-    private var isAsking = false
+    private var loadFailure: String? // 아직 알리지 않은 연결 실패
+    private var downloadFailures: [String] = []
+    private var retryAlert: NSAlert?
     private var lastPageCrash: TimeInterval = -.infinity
     /// 붙여넣기 키를 누른 뒤 화면이 클립보드를 요청할 때까지 허용하는 시간.
     private static let pasteWindow: TimeInterval = 1
     private static let crashWindow: TimeInterval = 15
     private static let maxClipboardBytes = 16 * 1024 * 1024
 
-    override init() {
+    init(origin: String, owner: HostWindows) {
+        self.origin = origin
+        self.owner = owner
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = owner.dataStore
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -54,22 +61,24 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         webView.uiDelegate = self
         webView.allowsMagnification = false
 
-        window.title = "TunnelDesk Viewer"
         window.contentView = webView
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.center()
-        _ = window.setFrameAutosaveName("ViewerWindow")
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(focusChanged), name: name, object: nil)
+        // 창의 위치는 한 창만 저장할 수 있다. 나머지는 저장된 위치에서 조금 옮겨 연다.
+        if !window.setFrameAutosaveName(Self.frameName) {
+            window.setFrameUsingName(Self.frameName)
+            window.setFrameOrigin(NSPoint(x: window.frame.minX + Self.cascadeOffset, y: window.frame.minY - Self.cascadeOffset))
         }
     }
 
+    private static let frameName = "ViewerWindow"
+    private static let cascadeOffset: CGFloat = 28
+    static var bridgeURL = Bundle.main.url(forResource: "page-bridge", withExtension: "js")
+
     private static let bridgeScript: String = {
-        guard let url = Bundle.main.url(forResource: "page-bridge", withExtension: "js"),
-              let script = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let url = bridgeURL, let script = try? String(contentsOf: url, encoding: .utf8) else {
             fatalError("page-bridge.js가 앱 안에 없습니다.")
         }
         return script
@@ -89,48 +98,35 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     // MARK: - 연결
 
     func show() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(webView)
-        updateFocus()
     }
 
-    func connect(_ text: String) {
-        guard let address = HostAddress(text), let url = URL(string: address.url) else { return askAddress() }
-        origin = address.origin
-        HostAddress.saved = address.origin // 접속 코드가 든 주소는 저장하지 않는다
-        KeyCapture.shared.setRemoteShowing(false)
+    /// 접속 코드가 든 주소는 한 번만 쓴다. 다시 열 때는 코드가 없는 주소를 연다.
+    func connect(_ address: HostAddress) {
+        guard address.origin == origin, let url = URL(string: address.url) else { return }
+        loadFailure = nil
+        if let sheet = retryAlert?.window { sheet.sheetParent?.endSheet(sheet) } // 목록에서 다시 골랐다
+        setRemoteShowing(false)
         webView.load(URLRequest(url: url))
         window.makeFirstResponder(webView)
     }
 
-    func reload() { connect(origin.isEmpty ? HostAddress.saved : origin) }
+    func reload() { HostAddress(origin).map(connect) }
 
-    func askAddress() {
-        let alert = NSAlert()
-        alert.messageText = Strings.addressTitle
-        alert.informativeText = Strings.addressHint
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.stringValue = origin.isEmpty ? HostAddress.saved : origin
-        alert.accessoryView = field
-        alert.addButton(withTitle: Strings.connect)
-        alert.addButton(withTitle: Strings.cancel)
-        alert.window.initialFirstResponder = field
-        while ask(alert) == .alertFirstButtonReturn {
-            if HostAddress(field.stringValue) != nil { return connect(field.stringValue) }
-            alert.informativeText = Strings.addressInvalid + "\n" + Strings.addressHint
-        }
-    }
-
-    func signOut() {
+    func confirmSignOut() -> Bool {
         let alert = NSAlert()
         alert.messageText = Strings.signOutConfirm
         alert.informativeText = Strings.signOutHint
-        alert.addButton(withTitle: Strings.pick("로그아웃", "Sign Out"))
+        alert.addButton(withTitle: Strings.signOut)
         alert.addButton(withTitle: Strings.cancel)
-        guard ask(alert) == .alertFirstButtonReturn else { return }
-        // 로그인 쿠키에는 접속 코드가 들어 있고 방문 기록에도 남을 수 있어 모두 지운다.
-        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                                                modifiedSince: .distantPast) { [weak self] in self?.reload() }
+        return ask(alert) == .alertFirstButtonReturn
+    }
+
+    private func setRemoteShowing(_ showing: Bool) {
+        isRemoteShowing = showing
+        owner?.viewerStateChanged()
     }
 
     private func ask(_ alert: NSAlert) -> NSApplication.ModalResponse {
@@ -146,10 +142,13 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         post("key\t\(forward.down ? "down" : "up")\t\(name)\t\(forward.modifiers)\t\(forward.repeat ? 1 : 0)")
     }
 
+    /// 여러 호스트에 접속해 있어도 맨 앞의 원격 화면만 이 Mac의 클립보드를 쓴다.
+    private var isInFront: Bool { owner?.active === self && hasKeyboard && owner?.capture.remoteInFront == true }
+
     func allowPaste() { pasteAllowedUntil = ProcessInfo.processInfo.systemUptime + Self.pasteWindow }
 
     func sendCtrlAltDel() {
-        guard KeyCapture.shared.remoteInFront else { return }
+        guard isInFront else { return }
         for key in ["down\tControlLeft\t2", "down\tAltLeft\t6", "down\tDelete\t6", "up\tDelete\t6", "up\tAltLeft\t2", "up\tControlLeft\t0"] {
             post("key\t\(key)\t0")
         }
@@ -169,20 +168,21 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         }
         guard let text = message.body as? String else { return }
         let parts = text.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-        let capture = KeyCapture.shared
         switch (parts[0], parts.count) {
         case ("state", 3):
-            capture.hostIsMac = parts[2] == "mac"
-            capture.setRemoteShowing(parts[1] == "remote")
+            hostIsMac = parts[2] == "mac"
+            setRemoteShowing(parts[1] == "remote")
+        case ("host", 2...):
+            owner?.viewer(self, learnedName: parts.dropFirst().joined(separator: " "))
         case ("write", 3):
-            let allowed = capture.remoteInFront && parts[2].utf8.count <= Self.maxClipboardBytes
+            let allowed = isInFront && parts[2].utf8.count <= Self.maxClipboardBytes
             if allowed {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(parts[2], forType: .string)
             }
             post("clipboard\t\(parts[1])\t\(allowed ? "ok" : "denied")\t")
         case ("read", 2):
-            let allowed = capture.remoteInFront && ProcessInfo.processInfo.systemUptime <= pasteAllowedUntil
+            let allowed = isInFront && ProcessInfo.processInfo.systemUptime <= pasteAllowedUntil
             let copied = allowed ? NSPasteboard.general.string(forType: .string) ?? "" : ""
             post("clipboard\t\(parts[1])\t\(allowed ? "ok" : "denied")\t\(copied.utf8.count <= Self.maxClipboardBytes ? copied : "")")
         default: break
@@ -195,14 +195,18 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
 
     // MARK: - 창
 
-    @objc private func focusChanged() {
-        updateFocus()
-        DispatchQueue.main.async { [weak self] in self?.updateFocus() } // 어느 창이 앞인지 정해진 뒤 한 번 더
+    /// 이 창이 키를 받는지. 화면이 전체 화면을 요청하면 webView는 다른 창으로 옮겨진다.
+    var hasKeyboard: Bool {
+        guard let owner, !window.isMiniaturized else { return false }
+        return owner.isKeyWindow(window) || webView.window.map(owner.isKeyWindow) == true
     }
 
-    private func updateFocus() {
-        let isKey = window.isKeyWindow || webView.window?.isKeyWindow == true
-        KeyCapture.shared.setViewerFocused(isKey && !window.isMiniaturized)
+    func windowWillClose(_ notification: Notification) {
+        window.setFrameAutosaveName("") // 다음에 여는 창이 위치를 이어서 저장한다
+        owner?.viewerClosed(self) // 화면을 비우기 전에 눌린 키를 뗀다
+        // 다른 창이 남아 있으면 앱이 끝나지 않는다. 화면을 비워 원격 연결을 바로 끊는다.
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
     }
 
     func showStatus(_ status: KeyCapture.Status) {
@@ -244,13 +248,13 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         if url.scheme == "https" || url.scheme == "http" { NSWorkspace.shared.open(url) }
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { KeyCapture.shared.setRemoteShowing(false) }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { setRemoteShowing(false) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { post("state?") }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        KeyCapture.shared.setRemoteShowing(false)
+        setRemoteShowing(false)
         let now = ProcessInfo.processInfo.systemUptime
         defer { lastPageCrash = now }
         // 연달아 죽으면 끝없이 다시 열지 않고 물어본다.
@@ -263,27 +267,38 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         let isCancelled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
         let becameDownload = error.domain == "WebKitErrorDomain" && error.code == 102
         if isCancelled || becameDownload { return post("state?") } // 화면은 그대로이므로 키 전달을 이어 간다
-        KeyCapture.shared.setRemoteShowing(false)
+        setRemoteShowing(false)
         askRetry(error.localizedDescription)
     }
 
     private func askRetry(_ reason: String) {
-        guard !isAsking else { return }
-        isAsking = true
-        DispatchQueue.main.async { [self] in
-            defer { isAsking = false }
-            let alert = NSAlert()
-            alert.alertStyle = .warning
+        loadFailure = reason
+        presentAlerts()
+    }
+
+    /// 실패를 이 창에 붙여 알린다. 다른 호스트를 쓰는 중이면 키를 빼앗지 않게 이 창이 앞에 올 때까지 미룬다.
+    func presentAlerts() {
+        guard hasKeyboard, let parent = webView.window, parent.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.window.preventsApplicationTerminationWhenModal = false
+        if let reason = loadFailure {
+            loadFailure = nil
             alert.messageText = Strings.loadFailed
             alert.informativeText = [Strings.loadFailedHint, reason].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            alert.addButton(withTitle: Strings.retry)
-            alert.addButton(withTitle: Strings.otherAddress)
-            alert.addButton(withTitle: Strings.cancel)
-            switch ask(alert) {
-            case .alertFirstButtonReturn: reload()
-            case .alertSecondButtonReturn: askAddress()
-            default: break
+            [Strings.retry, Strings.otherHost, Strings.cancel].forEach { alert.addButton(withTitle: $0) }
+            retryAlert = alert
+            alert.beginSheetModal(for: parent) { [weak self] response in
+                self?.retryAlert = nil
+                DispatchQueue.main.async { // 시트가 닫힌 뒤에 창을 바꾼다
+                    if response == .alertFirstButtonReturn { self?.reload() }
+                    if response == .alertSecondButtonReturn { self?.owner?.showList() }
+                }
             }
+        } else if !downloadFailures.isEmpty {
+            alert.messageText = Strings.downloadFailed
+            alert.informativeText = downloadFailures.removeFirst()
+            alert.beginSheetModal(for: parent)
         }
     }
 
@@ -310,11 +325,8 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     func downloadDidFinish(_ download: WKDownload) { NSApp.requestUserAttention(.informationalRequest) }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = Strings.downloadFailed
-        alert.informativeText = error.localizedDescription
-        _ = ask(alert)
+        downloadFailures.append(error.localizedDescription)
+        presentAlerts()
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
