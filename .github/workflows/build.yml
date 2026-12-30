@@ -2,6 +2,7 @@ name: Build
 
 on:
   push:
+    branches: ['**'] # 태그는 release.yml이 맡는다
     paths-ignore: ['**.md']
   workflow_dispatch:
 
