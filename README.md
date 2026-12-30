@@ -38,7 +38,7 @@ ctest --test-dir build -C Release --output-on-failure
 node --test tests/*.test.mjs
 ```
 
-`build\Release\TunnelDeskViewer.exe`가 만들어집니다. 배포용 압축 파일은 `pwsh scripts/package-windows.ps1`로 만듭니다. 릴리스는 `CMakeLists.txt`의 버전을 올리고 `docs/releases/v<버전>.md`에 설명을 쓴 뒤 `v<버전>` 태그를 푸시하면 GitHub Actions가 게시합니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
+`build\Release\TunnelDeskViewer.exe`가 만들어집니다. 배포용 압축 파일은 `pwsh scripts/package-windows.ps1`로 만듭니다. 릴리스는 `CMakeLists.txt`의 버전을 올리고 `docs/releases/v<버전>.md`에 설명을 쓴 뒤 `v<버전>` 태그를 푸시하면 GitHub Actions가 게시합니다. 게시 전에 실패했고 커밋을 고쳐야 하면 원격 태그를 지우고 새 커밋에 다시 붙여 푸시합니다. 실행하려면 Microsoft Edge WebView2 런타임이 필요하며 Windows 11에는 기본으로 있습니다.
 
 **macOS:** macOS 13 이상과 Xcode Command Line Tools가 필요합니다. `--tests`를 붙이려면 전체 Xcode가 필요합니다.
 
