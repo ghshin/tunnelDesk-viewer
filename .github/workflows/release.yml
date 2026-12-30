@@ -1,0 +1,43 @@
+# 버전 태그(v0.1.0)를 푸시하면 Windows 압축 파일을 만들어 릴리스로 게시한다.
+# 설명은 docs/releases/<태그>.md에 미리 써 둔다.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # 릴리스 게시
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: 릴리스 설명 확인
+        shell: pwsh
+        run: |
+          $notes = "docs/releases/$env:GITHUB_REF_NAME.md"
+          if (-not (Test-Path $notes)) { throw "$notes 파일이 없습니다" }
+      - name: 빌드, 테스트, 압축
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: 게시
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
+          $archive = "build/TunnelDeskViewer-$version-windows-x64.zip"
+          if (-not (Test-Path $archive)) { throw "태그 $tag 와 CMakeLists.txt의 버전이 다릅니다" }
+          $hash = (Get-FileHash $archive).Hash
+          $notes = (Get-Content -Raw "docs/releases/$tag.md") + "`nSHA-256 (``$(Split-Path -Leaf $archive)``): ``$hash```n"
+          Set-Content build/notes.md $notes
+          gh release create $tag $archive --repo $env:GITHUB_REPOSITORY --verify-tag --title "TunnelDesk Viewer $version" --notes-file build/notes.md
