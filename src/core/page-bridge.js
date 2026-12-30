@@ -12,6 +12,9 @@
   });
   if (!app || window.top !== window) return;
 
+  // 접속 화면은 전체 화면에서 키를 잠근다(HTTPS에서만). 키는 앱이 직접 가로채므로, 앱의 단축키까지 막히지 않게 한다.
+  if (navigator.keyboard) navigator.keyboard.lock = async () => {};
+
   let platform = '';
   let lastState = '';
   const reported = new Map(); // 바뀌었을 때만 알리는 것

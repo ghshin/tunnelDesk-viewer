@@ -91,6 +91,15 @@ int testSurvivesMinimize() {
     ShowWindow(window, SW_RESTORE);
     CHECK(fillsMonitor(window));
     ShowWindow(window, SW_MINIMIZE);
+    WINDOWPLACEMENT moved{sizeof(moved)}; // 최소화한 동안 해상도가 바뀌어 크기가 맞지 않게 된 경우
+    GetWindowPlacement(window, &moved);
+    moved.rcNormalPosition = kStart;
+    SetWindowPlacement(window, &moved);
+    ShowWindow(window, SW_RESTORE);
+    CHECK(!fillsMonitor(window));
+    screen.fit(window);
+    CHECK(fillsMonitor(window));
+    ShowWindow(window, SW_MINIMIZE);
     screen.set(window, false); // 최소화한 동안 연결이 끊긴 경우
     CHECK(IsIconic(window));
     ShowWindow(window, SW_RESTORE);

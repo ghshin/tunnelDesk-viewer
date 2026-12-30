@@ -32,6 +32,8 @@ void FullScreen::fit(HWND window) const {
   MONITORINFO monitor{sizeof(monitor)};
   if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return;
   const RECT& area = monitor.rcMonitor;
+  RECT current{};
+  if (GetWindowRect(window, &current) && EqualRect(&current, &area) && !(GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION)) return;
   SetWindowPos(window, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top,
                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }

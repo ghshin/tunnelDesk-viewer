@@ -43,7 +43,7 @@ function openPage({ platform = 'macos', initialStatus, webkit = false, beforeLoa
     window.webkit = { messageHandlers: { viewer: { postMessage: (text) => sent.push(text) } } };
   }
   window.top = window;
-  const navigator = {};
+  const navigator = { keyboard: { lock: async () => { throw new Error('브라우저가 키를 잠갔다'); } } };
   vm.runInNewContext(source, {
     window, document, navigator, URL, DOMException,
     location: { href: 'http://10.0.0.2:7445/' },
@@ -185,4 +185,8 @@ test('영상 칸이 생기기 전에 받은 소리 끄기도 지킨다', () => {
     elements.screen = screen;
   } });
   assert.equal(page.elements.screen.volume, 0);
+});
+
+test('전체 화면에서도 브라우저가 키를 잠그지 않아 앱의 단축키가 동작한다', async () => {
+  await openPage().navigator.keyboard.lock();
 });

@@ -65,6 +65,7 @@ private:
   HMENU displayMenu_ = nullptr;
   bool muted_ = false;
   FullScreen fullScreen_;
+  bool hasKeyboard_ = false; // 키보드를 연결하지 못하면 전체 화면에서 나올 단축키도 없다
   bool isChoosingHost_ = false;
   bool isClosing_ = false;
   int pendingForgets_ = 0;

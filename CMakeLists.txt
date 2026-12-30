@@ -35,6 +35,8 @@ add_executable(test_full_screen tests/test_full_screen.cpp src/windows/FullScree
 target_include_directories(test_full_screen PRIVATE src/windows)
 target_link_libraries(test_full_screen PRIVATE user32)
 add_test(NAME test_full_screen COMMAND test_full_screen)
+# 창을 띄우는 테스트를 함께 돌리면 서로 포커스를 빼앗아 실패한다.
+set_tests_properties(test_host_dialog test_full_screen PROPERTIES RUN_SERIAL TRUE)
 
 include(cmake/WebView2.cmake)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core/page-bridge.js)

@@ -67,13 +67,7 @@ uint8_t KeyRouter::modifiers(KeyCodeId Held::*code) const {
   return held;
 }
 
-uint8_t KeyRouter::pressedModifiers() const {
-  uint8_t held = modifiers(&Held::physical);
-  for (const auto& [key, state] : passed_) held |= modifierBit(state.code);
-  return held;
-}
-
-Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platform, bool togglesFullScreen) {
+Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platform, std::optional<uint8_t> localModifiers) {
   const uint32_t key = event.physicalKey;
   const char* name = keyCodeName(event.code);
   Outcome outcome;
@@ -90,8 +84,8 @@ Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platfo
   }
 
   if (const auto passed = passed_.find(key); passed != passed_.end()) {
-    if (event.timeMs - passed->second.timeMs <= kMaxRepeatGapMs) {
-      passed->second.timeMs = event.timeMs;
+    if (event.timeMs - passed->second <= kMaxRepeatGapMs) {
+      passed->second = event.timeMs;
       return outcome;
     }
     passed_.erase(passed);
@@ -110,7 +104,7 @@ Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platfo
     if (sent) outcome.forwards.push_back({sent, false, false, modifiers(&Held::sent)});
   }
 
-  if (togglesFullScreen && std::strcmp(name, "Enter") == 0 && pressedModifiers() == kAppChord) {
+  if (localModifiers && std::strcmp(name, "Enter") == 0 && (modifiers(&Held::physical) | *localModifiers) == kAppChord) {
     outcome.consume = outcome.fullScreen = true;
     outcome.forwards = releaseHeld();
     consumed_[key] = {0, 0, event.timeMs};
@@ -119,7 +113,7 @@ Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platfo
 
   if (!armed) {
     // 뗌이 없는 키를 기억하면 원격 화면으로 옮긴 뒤의 다음 누름까지 내 PC로 간다.
-    if (event.sendsKeyUp) passed_[key] = {event.code, event.timeMs};
+    if (event.sendsKeyUp) passed_[key] = event.timeMs;
     return outcome;
   }
 

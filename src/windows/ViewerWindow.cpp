@@ -157,7 +157,8 @@ bool ViewerWindow::create(HINSTANCE instance, int show, const std::wstring& init
     if (!muted) updateHosts([&](auto hosts) { return withRecentHost(hosts, address_.origin); }); // 모니터를 연 창은 뺀다
   }
   ShowWindow(window_, show);
-  if (!capture_.start(window_)) MessageBoxW(window_, text(Text::HookFailed), kTitle, MB_ICONWARNING);
+  hasKeyboard_ = capture_.start(window_);
+  if (!hasKeyboard_) MessageBoxW(window_, text(Text::HookFailed), kTitle, MB_ICONWARNING);
   createWebView();
   return true;
 }
@@ -273,7 +274,8 @@ void ViewerWindow::configureWebView() {
   webView_->add_ContainsFullScreenElementChanged(Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>(
     [this](ICoreWebView2* sender, IUnknown*) -> HRESULT {
       BOOL isFull = FALSE;
-      if (SUCCEEDED(sender->get_ContainsFullScreenElement(&isFull))) fullScreen_.set(window_, isFull != FALSE);
+      // 닫는 중에 창을 바꾸면 숨긴 창이 다시 보인다.
+      if (!isClosing_ && SUCCEEDED(sender->get_ContainsFullScreenElement(&isFull))) fullScreen_.set(window_, isFull != FALSE);
       return S_OK;
     }).Get(), nullptr);
 
@@ -474,7 +476,7 @@ void ViewerWindow::fillDisplayMenu() {
     AppendMenuW(displayMenu_, MF_STRING | state, kFirstDisplay + i, label.c_str());
   }
   AppendMenuW(displayMenu_, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(displayMenu_, MF_STRING, kFullScreen, text(Text::MenuFullScreen));
+  AppendMenuW(displayMenu_, MF_STRING | (hasKeyboard_ ? 0 : MF_GRAYED), kFullScreen, text(Text::MenuFullScreen));
   AppendMenuW(displayMenu_, MF_STRING | (muted_ ? MF_CHECKED : 0), kMute, text(Text::MenuMute));
 }
 
@@ -654,6 +656,7 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
     return 0;
   case WM_SIZE:
     if (controller_) controller_->put_IsVisible(w != SIZE_MINIMIZED);
+    if (w == SIZE_RESTORED) fullScreen_.fit(window_); // 최소화한 동안 해상도가 바뀌었을 수 있다
     resizeWebView();
     return 0;
   case WM_MOVE:

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace viewer {
@@ -42,8 +43,9 @@ struct Outcome {
 // 누른 쪽이 뗌도 받아야 한쪽에 키가 눌린 채 남지 않는다.
 class KeyRouter {
 public:
-  // togglesFullScreen: 창이 맨 앞이어서 전체 화면 키를 받는다. 원격 화면이 보이지 않아도 켜 둔다.
-  Outcome handle(const KeyInput& event, bool armed, HostPlatform platform, bool togglesFullScreen = false);
+  // localModifiers: 내 PC에서 지금 눌려 있는 수정자. 창이 맨 앞이어서 전체 화면 키를 받을 때만 준다.
+  // passed_는 뗌을 놓치면 틀리므로 이 판단에 쓰지 않는다.
+  Outcome handle(const KeyInput& event, bool armed, HostPlatform platform, std::optional<uint8_t> localModifiers = std::nullopt);
   // 원격에 눌린 키를 모두 뗀다. 손에 눌려 있는 키의 나머지 입력은 계속 삼킨다.
   std::vector<Forward> releaseHeld();
   // 보안 화면처럼 키를 볼 수 없던 동안의 상태를 모두 잊는다. 원격에 눌린 키도 뗀다.
@@ -56,15 +58,10 @@ private:
     KeyCodeId physical; // 손에 눌려 있는 키
     uint32_t timeMs;
   };
-  struct Passed {
-    KeyCodeId code;
-    uint32_t timeMs;
-  };
   uint8_t modifiers(KeyCodeId Held::*code) const;
-  uint8_t pressedModifiers() const; // 어느 쪽으로 보냈든 손에 눌려 있는 수정자
 
   std::map<uint32_t, Held> consumed_;
-  std::map<uint32_t, Passed> passed_;
+  std::map<uint32_t, uint32_t> passed_; // 키와 마지막 시각
 };
 
 } // namespace viewer
