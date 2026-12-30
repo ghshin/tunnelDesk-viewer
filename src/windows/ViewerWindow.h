@@ -1,5 +1,6 @@
 #pragma once
 #include "Address.h"
+#include "FullScreen.h"
 #include "KeyCapture.h"
 #include <WebView2.h>
 #include <string>
@@ -37,6 +38,7 @@ private:
   void close();
   void signOut();
   void resizeWebView();
+  void toggleFullScreen();
   void setMuted(bool muted);
   void setDisplays(const std::vector<std::wstring>& idsAndLabels);
   void fillDisplayMenu();
@@ -62,6 +64,7 @@ private:
   std::vector<RemoteDisplay> menuDisplays_; // 메뉴가 열린 사이 목록이 바뀌어도 보이는 것을 연다
   HMENU displayMenu_ = nullptr;
   bool muted_ = false;
+  FullScreen fullScreen_;
   bool isChoosingHost_ = false;
   bool isClosing_ = false;
   int pendingForgets_ = 0;

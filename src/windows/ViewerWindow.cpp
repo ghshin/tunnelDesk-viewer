@@ -39,7 +39,7 @@ constexpr UINT kCloseTimeoutMs = 5000;
 
 ViewerWindow* activeWindow = nullptr; // WinEvent 콜백에는 사용자 데이터를 넘길 수 없다
 
-enum Command { kShowHosts = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kShowKeys, kAbout, kMute, kFirstDisplay = 200 };
+enum Command { kShowHosts = 100, kReload, kSignOut, kExit, kSendCtrlAltDel, kShowKeys, kAbout, kMute, kFullScreen, kFirstDisplay = 200 };
 
 // 로그인은 모든 창이 함께 쓰므로 한 창에서 로그아웃하면 같은 호스트의 창을 모두 새로 고쳐야 연결이 끊긴다.
 // wParam은 호스트의 urlMark다.
@@ -269,6 +269,14 @@ void ViewerWindow::configureWebView() {
       return S_OK;
     }).Get(), nullptr);
 
+  // 접속 화면의 전체 화면 버튼은 창 안만 채우므로 창도 함께 키운다.
+  webView_->add_ContainsFullScreenElementChanged(Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>(
+    [this](ICoreWebView2* sender, IUnknown*) -> HRESULT {
+      BOOL isFull = FALSE;
+      if (SUCCEEDED(sender->get_ContainsFullScreenElement(&isFull))) fullScreen_.set(window_, isFull != FALSE);
+      return S_OK;
+    }).Get(), nullptr);
+
   webView_->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
     [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
       COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
@@ -434,6 +442,13 @@ void ViewerWindow::resizeWebView() {
   controller_->put_Bounds(bounds);
 }
 
+void ViewerWindow::toggleFullScreen() {
+  const bool on = !fullScreen_.isOn();
+  // 버튼으로 켰으면 접속 화면도 되돌려야 버튼의 상태가 맞는다.
+  if (!on && webView_) webView_->ExecuteScript(L"document.fullscreenElement && document.exitFullscreen()", nullptr);
+  fullScreen_.set(window_, on);
+}
+
 void ViewerWindow::setMuted(bool muted) {
   muted_ = muted;
   if (ComPtr<ICoreWebView2_8> webView8; webView_ && SUCCEEDED(webView_.As(&webView8))) webView8->put_IsMuted(muted);
@@ -459,6 +474,7 @@ void ViewerWindow::fillDisplayMenu() {
     AppendMenuW(displayMenu_, MF_STRING | state, kFirstDisplay + i, label.c_str());
   }
   AppendMenuW(displayMenu_, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(displayMenu_, MF_STRING, kFullScreen, text(Text::MenuFullScreen));
   AppendMenuW(displayMenu_, MF_STRING | (muted_ ? MF_CHECKED : 0), kMute, text(Text::MenuMute));
 }
 
@@ -562,6 +578,7 @@ void ViewerWindow::handleCommand(int command) {
   case kExit: close(); break;
   case kSendCtrlAltDel: sendCtrlAltDel(); break;
   case kMute: setMuted(!muted_); break;
+  case kFullScreen: toggleFullScreen(); break;
   case kShowKeys: MessageBoxW(window_, text(Text::KeysBody), kTitle, MB_ICONINFORMATION); break;
   case kAbout:
     MessageBoxW(window_, L"TunnelDesk Viewer " VIEWER_VERSION L"\nAGPL-3.0\nhttps://github.com/ghshin/tunnelDesk-viewer",
@@ -586,6 +603,9 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
     return 0;
   case KeyCapture::kReleaseMessage:
     ShowWindow(window_, SW_MINIMIZE);
+    return 0;
+  case KeyCapture::kFullScreenMessage:
+    toggleFullScreen();
     return 0;
   case kLoadFailedMessage:
     showLoadFailure();
@@ -639,7 +659,14 @@ LRESULT ViewerWindow::handleMessage(UINT message, WPARAM w, LPARAM l) {
   case WM_MOVE:
     if (controller_) controller_->NotifyParentWindowPositionChanged();
     return 0;
+  case WM_DISPLAYCHANGE:
+    fullScreen_.fit(window_);
+    return 0;
   case WM_DPICHANGED: {
+    if (fullScreen_.isOn()) {
+      fullScreen_.fit(window_);
+      return 0;
+    }
     const RECT& area = *reinterpret_cast<RECT*>(l);
     SetWindowPos(window_, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);

@@ -13,6 +13,7 @@ public:
   // wParam은 packForward 값이다. 순서대로 도착한다.
   static constexpr UINT kForwardMessage = WM_APP + 1;
   static constexpr UINT kReleaseMessage = WM_APP + 2;
+  static constexpr UINT kFullScreenMessage = WM_APP + 7;
   static constexpr WPARAM kPasteBit = 1u << 26;
 
   ~KeyCapture();

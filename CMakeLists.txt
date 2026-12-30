@@ -31,6 +31,10 @@ add_test(NAME test_host_dialog COMMAND test_host_dialog)
 target_compile_definitions(test_host_store PRIVATE TEST_REGISTRY_NAME=L"TunnelDeskViewerTestStore")
 target_compile_definitions(test_host_dialog PRIVATE TEST_REGISTRY_NAME=L"TunnelDeskViewerTestDialog")
 set_tests_properties(test_host_dialog PROPERTIES TIMEOUT 30)
+add_executable(test_full_screen tests/test_full_screen.cpp src/windows/FullScreen.cpp)
+target_include_directories(test_full_screen PRIVATE src/windows)
+target_link_libraries(test_full_screen PRIVATE user32)
+add_test(NAME test_full_screen COMMAND test_full_screen)
 
 include(cmake/WebView2.cmake)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core/page-bridge.js)
@@ -39,7 +43,7 @@ configure_file(cmake/PageBridge.h.in generated/PageBridge.h @ONLY)
 
 configure_file(src/windows/version.rc.in generated/version.rc @ONLY)
 add_executable(TunnelDeskViewer WIN32 "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc"
-  src/windows/main.cpp src/windows/Clipboard.cpp src/windows/HostListDialog.cpp src/windows/HostStore.cpp src/windows/KeyCapture.cpp src/windows/ViewerWindow.cpp
+  src/windows/main.cpp src/windows/Clipboard.cpp src/windows/FullScreen.cpp src/windows/HostListDialog.cpp src/windows/HostStore.cpp src/windows/KeyCapture.cpp src/windows/ViewerWindow.cpp
   src/windows/WindowsKeys.cpp src/windows/app.rc src/windows/app.manifest)
 target_include_directories(TunnelDeskViewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(TunnelDeskViewer PRIVATE VIEWER_VERSION=L"${PROJECT_VERSION}")
