@@ -6,6 +6,13 @@ namespace viewer {
 namespace {
 KeyCapture* activeCapture = nullptr; // 훅 함수에는 사용자 데이터를 넘길 수 없다
 constexpr UINT kReinstallMessage = WM_APP;
+
+// 이 앱이 삼킨 키는 나오지 않는다.
+uint8_t localModifiers() {
+  const auto isDown = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+  return (isDown(VK_SHIFT) ? kShift : 0) | (isDown(VK_CONTROL) ? kControl : 0) | (isDown(VK_MENU) ? kAlt : 0) |
+         (isDown(VK_LWIN) || isDown(VK_RWIN) ? kMeta : 0);
+}
 } // namespace
 
 WPARAM KeyCapture::packForward(const Forward& forward, bool paste) {
@@ -86,12 +93,14 @@ bool KeyCapture::handle(const KBDLLHOOKSTRUCT& data) {
   }
   const WindowsKeyEvent event{static_cast<uint16_t>(data.vkCode), static_cast<uint16_t>(scanCode), extended,
                        (data.flags & LLKHF_UP) == 0, data.time};
-  const bool armed = remoteVisible_ && !menuOpen_ && !suspended_ && GetForegroundWindow() == window_;
+  const bool isInFront = !menuOpen_ && !suspended_ && GetForegroundWindow() == window_;
   std::lock_guard lock(routerMutex_);
-  const Outcome outcome = router_.handle(translateKey(event), armed, platform_);
+  const Outcome outcome = router_.handle(translateKey(event), remoteVisible_ && isInFront, platform_,
+                                         isInFront ? std::optional(localModifiers()) : std::nullopt);
   if (outcome.release) suspended_ = true; // 화면이 멈춰 최소화하지 못해도 키보드는 바로 돌려준다
   post(outcome.forwards, outcome.paste);
   if (outcome.release) PostMessageW(window_, kReleaseMessage, 0, 0);
+  if (outcome.fullScreen) PostMessageW(window_, kFullScreenMessage, 0, 0);
   return outcome.consume;
 }
 

@@ -6,7 +6,7 @@ namespace viewer {
 inline constexpr wchar_t kTitle[] = L"TunnelDesk Viewer";
 
 enum class Text {
-  MenuConnect, MenuHosts, MenuReload, MenuSignOut, MenuExit, MenuSend, MenuSendCtrlAltDel, MenuDisplays, MenuNoDisplays, MenuMute, MenuHelp, MenuKeys, MenuAbout,
+  MenuConnect, MenuHosts, MenuReload, MenuSignOut, MenuExit, MenuSend, MenuSendCtrlAltDel, MenuDisplays, MenuNoDisplays, MenuFullScreen, MenuMute, MenuHelp, MenuKeys, MenuAbout,
   AddressTitle, AddressLabel, AddressHint, Ok, Cancel, AddressInvalid, LoadFailed, SignOutConfirm,
   KeysBody, HookFailed, WebViewFailed, SignOutFailed, OpenFailed,
   HostsTitle, HostsName, HostsAdd, HostsRename, HostsRemove, HostsClose, HostsRemoveConfirm, HostsSaveFailed,
@@ -24,6 +24,7 @@ inline const wchar_t* text(Text id) {
     {L"Ctrl+Alt+Del", L"Ctrl+Alt+Del"},
     {L"화면(&D)", L"&Displays"},
     {L"연결하면 원격 모니터가 나옵니다", L"Remote displays appear once connected"},
+    {L"전체 화면(&F)\tCtrl+Alt+Shift+Enter", L"&Full screen\tCtrl+Alt+Shift+Enter"},
     {L"이 창의 소리 끄기(&M)", L"&Mute this window"},
     {L"도움말(&H)", L"&Help"},
     {L"키보드 사용법(&K)", L"&Keyboard"},
@@ -39,9 +40,11 @@ inline const wchar_t* text(Text id) {
     {L"이 호스트의 저장된 로그인을 지울까요? 다음에 연결할 때 접속 코드를 다시 입력해야 합니다.",
      L"Remove the saved sign-in for this host? You will need the passcode again next time."},
     {L"원격 화면이 보이고 이 창이 맨 앞에 있으면 모든 키가 원격으로 전달됩니다.\n\n"
-     L"내 PC로 돌아오기: Ctrl+Alt+Shift+Esc\n또는 마우스로 다른 창을 클릭하세요.",
+     L"내 PC로 돌아오기: Ctrl+Alt+Shift+Esc\n또는 마우스로 다른 창을 클릭하세요.\n\n"
+     L"전체 화면 켜고 끄기: Ctrl+Alt+Shift+Enter",
      L"While the remote screen is shown and this window is in front, every key goes to the host.\n\n"
-     L"Return to this PC: Ctrl+Alt+Shift+Esc\nor click another window with the mouse."},
+     L"Return to this PC: Ctrl+Alt+Shift+Esc\nor click another window with the mouse.\n\n"
+     L"Turn full screen on or off: Ctrl+Alt+Shift+Enter"},
     {L"키보드를 연결하지 못했습니다. Alt+Tab 같은 단축키는 내 PC에서 동작합니다.",
      L"Could not capture the keyboard. Shortcuts such as Alt+Tab will act on this PC."},
     {L"WebView2를 시작하지 못했습니다. Microsoft Edge WebView2 런타임이 설치돼 있는지 확인하세요.",

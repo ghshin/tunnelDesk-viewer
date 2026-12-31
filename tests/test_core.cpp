@@ -4,6 +4,7 @@
 #include "WindowsKeys.h"
 #include "include/ViewerCore.h"
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,12 +26,14 @@ constexpr WindowsKeyEvent kWinDown{0x5B, 0x5B, true, true}, kWinUp{0x5B, 0x5B, t
 constexpr WindowsKeyEvent kCtrlDown{0xA2, 0x1D, false, true}, kCtrlUp{0xA2, 0x1D, false, false};
 constexpr WindowsKeyEvent kShiftDown{0xA0, 0x2A, false, true};
 constexpr WindowsKeyEvent kEscDown{0x1B, 0x01, false, true}, kEscUp{0x1B, 0x01, false, false};
+constexpr WindowsKeyEvent kEnterDown{0x0D, 0x1C, false, true}, kEnterUp{0x0D, 0x1C, false, false};
 constexpr WindowsKeyEvent kVDown{0x56, 0x2F, false, true};
 
 // 실제 앱처럼 Windows의 키 번호를 바꿔서 규칙에 넣는다.
 struct TestRouter : KeyRouter {
-  Outcome handle(const WindowsKeyEvent& event, bool armed, HostPlatform platform) {
-    return KeyRouter::handle(translateKey(event), armed, platform);
+  Outcome handle(const WindowsKeyEvent& event, bool armed, HostPlatform platform,
+                 std::optional<uint8_t> localModifiers = std::nullopt) {
+    return KeyRouter::handle(translateKey(event), armed, platform, localModifiers);
   }
 };
 
@@ -41,6 +44,7 @@ std::string describe(const Outcome& outcome) {
     if (forward.repeat) text += "r";
   }
   if (outcome.release) text += " release";
+  if (outcome.fullScreen) text += " fullScreen";
   if (outcome.paste) text += " paste";
   return text;
 }
@@ -93,6 +97,46 @@ int testReleaseChord() {
   other.handle(kCtrlDown, true, HostPlatform::Windows);
   other.handle(kAltDown, true, HostPlatform::Windows);
   CHECK(!other.handle(kEscDown, true, HostPlatform::Windows).release);
+  return 0;
+}
+
+// 연결이 끊긴 화면에서도 전체 화면을 빠져나올 수 있어야 한다.
+int testFullScreenChord() {
+  for (const bool armed : {true, false}) {
+    TestRouter router;
+    uint8_t local = 0; // 원격으로 보낸 키는 내 PC에서 눌린 것으로 보이지 않는다
+    const auto press = [&](const WindowsKeyEvent& event) { return router.handle(event, armed, HostPlatform::Windows, local); };
+    press(kCtrlDown);
+    press(kAltDown);
+    if (!armed) local = kControl | kAlt;
+    CHECK(!press(kEnterDown).fullScreen);
+    press(kEnterUp);
+    press(kShiftDown);
+    if (!armed) local |= kShift;
+    const auto outcome = press(kEnterDown);
+    CHECK(outcome.consume && outcome.fullScreen && outcome.forwards.size() == (armed ? 3u : 0u));
+    for (const auto& forward : outcome.forwards) CHECK(!forward.down);
+    CHECK(describe(press(kEnterDown)) == "consume"); // 길게 눌러도 한 번만 바뀐다
+    CHECK(describe(press(kEnterUp)) == "consume");
+    CHECK(press(kEnterDown).fullScreen); // 수정자를 누른 채 다시 누르면 되돌아간다
+  }
+  // 다른 창에서 누른 키의 뗌을 놓쳐도, 지금 눌려 있는 키로만 판단한다.
+  TestRouter missedWin;
+  missedWin.handle(kWinDown, false, HostPlatform::Windows);
+  for (const auto& event : {kCtrlDown, kAltDown, kShiftDown}) missedWin.handle(event, true, HostPlatform::Windows, uint8_t{0});
+  CHECK(missedWin.handle(kEnterDown, true, HostPlatform::Windows, uint8_t{0}).fullScreen);
+  TestRouter missedCtrlShift;
+  missedCtrlShift.handle(kCtrlDown, false, HostPlatform::Windows);
+  missedCtrlShift.handle(kShiftDown, false, HostPlatform::Windows);
+  missedCtrlShift.handle(kAltDown, true, HostPlatform::Windows, uint8_t{0});
+  CHECK(describe(missedCtrlShift.handle(kEnterDown, true, HostPlatform::Windows, uint8_t{0})) == "consume +Enter:4");
+  // 창이 맨 앞이 아니거나 전체 화면이 없는 macOS에서는 평범한 키다.
+  TestRouter mac;
+  for (const auto& event : {kCtrlDown, kAltDown, kShiftDown}) mac.handle(event, true, HostPlatform::Windows);
+  CHECK(describe(mac.handle(kEnterDown, true, HostPlatform::Windows)) == "consume +Enter:7");
+  TestRouter behind;
+  for (const auto& event : {kCtrlDown, kAltDown, kShiftDown}) behind.handle(event, false, HostPlatform::Windows);
+  CHECK(describe(behind.handle(kEnterDown, false, HostPlatform::Windows)) == "pass");
   return 0;
 }
 
@@ -301,7 +345,7 @@ int testHostList() {
 
 int main() {
   for (auto test : {testForwardsSystemShortcuts, testLeavesKeysAloneWhenNotArmed, testKeyBelongsToWhoeverSawThePress,
-                    testReleaseChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
+                    testReleaseChord, testFullScreenChord, testHangulKey, testPasteChord, testKeysWithSpecialCodes, testForgetAndReset,
                     testMissedKeyUp, testReleaseChordRightAfterStateChange, testCoreInterface, testAddress,
                     testDisplayAddress, testHostList}) {
     if (test() != 0) return 1;

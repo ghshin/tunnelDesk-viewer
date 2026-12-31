@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace viewer {
@@ -33,6 +34,7 @@ struct Forward {
 struct Outcome {
   bool consume = false; // 내 PC가 이 키를 보지 못하게 한다
   bool release = false; // 키보드를 내 PC로 되돌린다
+  bool fullScreen = false; // 전체 화면을 켜거나 끈다
   bool paste = false;   // 붙여넣기이므로 내 PC의 클립보드를 읽어도 된다
   std::vector<Forward> forwards;
 };
@@ -41,7 +43,9 @@ struct Outcome {
 // 누른 쪽이 뗌도 받아야 한쪽에 키가 눌린 채 남지 않는다.
 class KeyRouter {
 public:
-  Outcome handle(const KeyInput& event, bool armed, HostPlatform platform);
+  // localModifiers: 내 PC에서 지금 눌려 있는 수정자. 창이 맨 앞이어서 전체 화면 키를 받을 때만 준다.
+  // passed_는 뗌을 놓치면 틀리므로 이 판단에 쓰지 않는다.
+  Outcome handle(const KeyInput& event, bool armed, HostPlatform platform, std::optional<uint8_t> localModifiers = std::nullopt);
   // 원격에 눌린 키를 모두 뗀다. 손에 눌려 있는 키의 나머지 입력은 계속 삼킨다.
   std::vector<Forward> releaseHeld();
   // 보안 화면처럼 키를 볼 수 없던 동안의 상태를 모두 잊는다. 원격에 눌린 키도 뗀다.

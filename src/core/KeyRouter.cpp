@@ -36,6 +36,18 @@ void appendMacLanguageSwitch(std::vector<Forward>& forwards) {
   });
 }
 
+uint8_t modifierBit(KeyCodeId code) {
+  const char* name = keyCodeName(code);
+  if (std::strncmp(name, "Shift", 5) == 0) return kShift;
+  if (std::strncmp(name, "Control", 7) == 0) return kControl;
+  if (std::strncmp(name, "Alt", 3) == 0) return kAlt;
+  if (std::strncmp(name, "Meta", 4) == 0) return kMeta;
+  return 0;
+}
+
+// 이 앱이 직접 쓰는 단축키는 모두 이 조합에 키 하나를 더한 것이다.
+constexpr uint8_t kAppChord = kControl | kAlt | kShift;
+
 } // namespace
 
 const char* keyCodeName(KeyCodeId id) {
@@ -51,17 +63,11 @@ KeyCodeId findKeyCode(const char* name) {
 
 uint8_t KeyRouter::modifiers(KeyCodeId Held::*code) const {
   uint8_t held = 0;
-  for (const auto& [key, state] : consumed_) {
-    const char* name = keyCodeName(state.*code);
-    if (std::strncmp(name, "Shift", 5) == 0) held |= kShift;
-    else if (std::strncmp(name, "Control", 7) == 0) held |= kControl;
-    else if (std::strncmp(name, "Alt", 3) == 0) held |= kAlt;
-    else if (std::strncmp(name, "Meta", 4) == 0) held |= kMeta;
-  }
+  for (const auto& [key, state] : consumed_) held |= modifierBit(state.*code);
   return held;
 }
 
-Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platform) {
+Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platform, std::optional<uint8_t> localModifiers) {
   const uint32_t key = event.physicalKey;
   const char* name = keyCodeName(event.code);
   Outcome outcome;
@@ -98,6 +104,13 @@ Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platfo
     if (sent) outcome.forwards.push_back({sent, false, false, modifiers(&Held::sent)});
   }
 
+  if (localModifiers && std::strcmp(name, "Enter") == 0 && (modifiers(&Held::physical) | *localModifiers) == kAppChord) {
+    outcome.consume = outcome.fullScreen = true;
+    outcome.forwards = releaseHeld();
+    consumed_[key] = {0, 0, event.timeMs};
+    return outcome;
+  }
+
   if (!armed) {
     // 뗌이 없는 키를 기억하면 원격 화면으로 옮긴 뒤의 다음 누름까지 내 PC로 간다.
     if (event.sendsKeyUp) passed_[key] = event.timeMs;
@@ -106,7 +119,7 @@ Outcome KeyRouter::handle(const KeyInput& event, bool armed, HostPlatform platfo
 
   outcome.consume = true;
   // 원격에 보낸 키가 아니라 손에 눌린 키로 판단해야 상태가 막 바뀐 뒤에도 빠져나올 수 있다.
-  if (std::strcmp(name, "Escape") == 0 && modifiers(&Held::physical) == (kControl | kAlt | kShift)) {
+  if (std::strcmp(name, "Escape") == 0 && modifiers(&Held::physical) == kAppChord) {
     outcome.release = true;
     outcome.forwards = releaseHeld();
     consumed_[key] = {0, 0, event.timeMs};
